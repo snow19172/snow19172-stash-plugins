@@ -21,6 +21,15 @@ MAX_LIMIT = 50
 COMMAND_TIMEOUT_SECONDS = 45
 FOLLOWING_FILENAME = "following.json"
 VISIBILITY_FILENAME = "visibility.json"
+DEBUG_LOG_FILENAME = "tiktok_discover.debug.log"
+MAX_DEBUG_LOG_BYTES = 1_048_576
+DEFAULT_CREATOR_POSTS_SETTINGS = {
+    "postsPerCreator": 10,
+    "recentDays": 30,
+    "showDownloadedPosts": False,
+    "thumbnailSize": 240,
+    "showIgnoredPosts": False,
+}
 
 
 def log_error(message):
@@ -33,7 +42,7 @@ def emit_result(result):
 
 def get_arg(args, key, default=None):
     value = args.get(key, default)
-    if isinstance(value, dict):
+    if isinstance(value, dict) and ("str" in value or "int" in value):
         return value.get("str", value.get("int", default))
     return value
 
@@ -63,6 +72,44 @@ def following_file_path():
 
 def visibility_file_path():
     return os.path.join(os.path.dirname(os.path.abspath(__file__)), VISIBILITY_FILENAME)
+
+
+def debug_log_file_path():
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), DEBUG_LOG_FILENAME)
+
+
+def debug_log(enabled, message):
+    if not enabled:
+        return
+    path = debug_log_file_path()
+    backup_path = path + ".1"
+    if os.path.exists(path) and os.path.getsize(path) >= MAX_DEBUG_LOG_BYTES:
+        if os.path.exists(backup_path):
+            os.unlink(backup_path)
+        os.replace(path, backup_path)
+    safe_message = str(message).replace("\r", " ").replace("\n", " ")
+    with open(path, "a", encoding="utf-8") as file:
+        timestamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        file.write(f"{timestamp} {safe_message}\n")
+
+
+def normalize_creator_posts_settings(value):
+    if not isinstance(value, dict):
+        raise ValueError("Creator posts settings must be an object")
+    settings = dict(DEFAULT_CREATOR_POSTS_SETTINGS)
+    settings.update(value)
+    for key, minimum, maximum in (
+        ("postsPerCreator", 1, MAX_LIMIT),
+        ("recentDays", 0, 36500),
+        ("thumbnailSize", 120, 480),
+    ):
+        setting_value = settings[key]
+        if type(setting_value) is not int or not minimum <= setting_value <= maximum:
+            raise ValueError(f"Creator posts setting {key} must be an integer from {minimum} to {maximum}")
+    for key in ("showDownloadedPosts", "showIgnoredPosts"):
+        if not isinstance(settings[key], bool):
+            raise ValueError(f"Creator posts setting {key} must be a boolean")
+    return settings
 
 
 def normalize_post_url(value):
@@ -140,6 +187,8 @@ def read_visibility():
             "hiddenCreators": [],
             "ignoredPosts": [],
             "showDownloadedPosts": False,
+            "debugLogging": False,
+            "creatorPostsSettings": dict(DEFAULT_CREATOR_POSTS_SETTINGS),
         }
     if not isinstance(data, dict):
         raise ValueError(f"{VISIBILITY_FILENAME} has an invalid format")
@@ -147,10 +196,15 @@ def read_visibility():
     hidden_values = data.get("hiddenCreators", [])
     ignored_values = data.get("ignoredPosts", [])
     show_downloaded_posts = data.get("showDownloadedPosts", False)
+    debug_logging = data.get("debugLogging", False)
+    creator_posts_settings = normalize_creator_posts_settings(
+        data.get("creatorPostsSettings", DEFAULT_CREATOR_POSTS_SETTINGS)
+    )
     if (
         not isinstance(hidden_values, list)
         or not isinstance(ignored_values, list)
         or not isinstance(show_downloaded_posts, bool)
+        or not isinstance(debug_logging, bool)
     ):
         raise ValueError(f"{VISIBILITY_FILENAME} has an invalid format")
 
@@ -162,16 +216,40 @@ def read_visibility():
         "hiddenCreators": sorted(hidden_creators),
         "ignoredPosts": sorted(ignored_posts),
         "showDownloadedPosts": show_downloaded_posts,
+        "debugLogging": debug_logging,
+        "creatorPostsSettings": creator_posts_settings,
     }
 
 
-def write_visibility(hidden_values, ignored_values, show_downloaded_posts=None):
+def write_visibility(
+    hidden_values,
+    ignored_values,
+    show_downloaded_posts=None,
+    debug_logging=None,
+    creator_posts_settings=None,
+):
     if not isinstance(hidden_values, list) or not isinstance(ignored_values, list):
         raise ValueError("Hidden creators and ignored posts must be arrays")
+    existing = None
+    if show_downloaded_posts is None or debug_logging is None or creator_posts_settings is None:
+        existing = read_visibility()
     if show_downloaded_posts is None:
-        show_downloaded_posts = read_visibility()["showDownloadedPosts"]
+        if existing is None:
+            raise RuntimeError("Visibility settings were not loaded")
+        show_downloaded_posts = existing["showDownloadedPosts"]
     if not isinstance(show_downloaded_posts, bool):
         raise ValueError("Show downloaded posts must be a boolean")
+    if debug_logging is None:
+        if existing is None:
+            raise RuntimeError("Visibility settings were not loaded")
+        debug_logging = existing["debugLogging"]
+    if not isinstance(debug_logging, bool):
+        raise ValueError("Debug logging must be a boolean")
+    if creator_posts_settings is None:
+        if existing is None:
+            raise RuntimeError("Visibility settings were not loaded")
+        creator_posts_settings = existing["creatorPostsSettings"]
+    creator_posts_settings = normalize_creator_posts_settings(creator_posts_settings)
 
     hidden_creators = {
         normalize_profile_url(value)[1] for value in hidden_values
@@ -181,6 +259,8 @@ def write_visibility(hidden_values, ignored_values, show_downloaded_posts=None):
         "hiddenCreators": sorted(hidden_creators),
         "ignoredPosts": sorted(ignored_posts),
         "showDownloadedPosts": show_downloaded_posts,
+        "debugLogging": debug_logging,
+        "creatorPostsSettings": creator_posts_settings,
     }
     write_plugin_json(visibility_file_path(), visibility)
     return visibility
@@ -417,12 +497,17 @@ def video_thumbnail(entry, gallery_thumbnail=""):
     return ""
 
 
-def fetch_creator(fragment, args):
+def fetch_creator(fragment, args, debug_logging=False):
     creator_url = get_arg(args, "url", "")
     handle, profile_url = normalize_profile_url(creator_url)
     requested_limit = get_arg(args, "limit", DEFAULT_LIMIT)
     try:
-        limit = max(1, min(MAX_LIMIT, int(requested_limit)))
+        limit_value = (
+            int(requested_limit)
+            if isinstance(requested_limit, (int, str))
+            else DEFAULT_LIMIT
+        )
+        limit = max(1, min(MAX_LIMIT, limit_value))
     except (TypeError, ValueError):
         limit = DEFAULT_LIMIT
 
@@ -442,6 +527,10 @@ def fetch_creator(fragment, args):
         str(limit),
         profile_url,
     ]
+    debug_log(
+        debug_logging,
+        f"Starting feed fetch for @{handle}: limit={limit}, executable={command[0]}",
+    )
     try:
         result = subprocess.run(
             command,
@@ -453,9 +542,18 @@ def fetch_creator(fragment, args):
             check=False,
         )
     except subprocess.TimeoutExpired as error:
+        debug_log(debug_logging, f"Feed fetch timed out for @{handle}: {error}")
         raise RuntimeError(f"Timed out while fetching @{handle}") from error
     except OSError as error:
+        debug_log(
+            debug_logging,
+            f"Feed fetch I/O failure for @{handle}: errno={error.errno}, error={error}",
+        )
         raise RuntimeError(f"Could not start yt-dlp: {error}") from error
+    debug_log(
+        debug_logging,
+        f"Feed fetch completed for @{handle}: returncode={result.returncode}, stdout_chars={len(result.stdout)}",
+    )
 
     if result.returncode != 0 and not result.stdout.strip():
         detail = result.stderr.strip().splitlines()
@@ -471,6 +569,7 @@ def fetch_creator(fragment, args):
     entries = data.get("entries") if isinstance(data, dict) else None
     if not isinstance(entries, list):
         entries = [data] if isinstance(data, dict) and data.get("id") else []
+    debug_log(debug_logging, f"Feed fetch returned {len(entries)} entries for @{handle}")
 
     post_metadata = gallery_post_metadata(
         gallery_dl_command(downloader_settings),
@@ -525,12 +624,31 @@ def main():
             hidden_creators = get_arg(args, "hiddenCreators", [])
             ignored_posts = get_arg(args, "ignoredPosts", [])
             show_downloaded_posts = get_arg(args, "showDownloadedPosts")
+            debug_logging = get_arg(args, "debugLogging")
+            creator_posts_settings = get_arg(args, "creatorPostsSettings")
             emit_result({
                 "ok": True,
-                **write_visibility(hidden_creators, ignored_posts, show_downloaded_posts),
+                **write_visibility(
+                    hidden_creators,
+                    ignored_posts,
+                    show_downloaded_posts,
+                    debug_logging,
+                    creator_posts_settings,
+                ),
             })
+        elif mode == "debug_log":
+            debug_logging = read_visibility()["debugLogging"]
+            if debug_logging:
+                message = get_arg(args, "message", "")
+                debug_log(True, str(message)[:10000])
+            emit_result({"ok": True, "enabled": debug_logging})
         elif mode == "fetch_creator":
-            emit_result(fetch_creator(fragment, args))
+            debug_logging = read_visibility()["debugLogging"]
+            debug_log(
+                debug_logging,
+                f"Fetch creator request received for {get_arg(args, 'creator', 'unknown')}",
+            )
+            emit_result(fetch_creator(fragment, args, debug_logging))
         else:
             raise ValueError(f"Unsupported mode: {mode}")
     except Exception as error:

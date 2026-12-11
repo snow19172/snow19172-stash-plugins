@@ -91,6 +91,48 @@
   overflow-y: auto;
 }
 
+.tiktok-creator-subtabs {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 8px;
+  padding: 10px 24px 0;
+  border-bottom: 1px solid #3b3d42;
+}
+
+.tiktok-creator-subtab {
+  border: 0;
+  border-bottom: 3px solid transparent;
+  padding: 8px 12px;
+  background: transparent;
+  color: #b7bac1;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.tiktok-subtab-active {
+  border-bottom-color: #e50b4f;
+  color: #fff;
+}
+
+.tiktok-creator-subpane {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.tiktok-creator-manage-pane {
+  flex: 0 0 auto;
+}
+
+.tiktok-creator-subpane[hidden] {
+  display: none;
+}
+
+.tiktok-individual-posts-pane {
+  flex: 1 1 0;
+  overflow: hidden;
+}
+
 .tiktok-video-toolbar {
   display: flex;
   align-items: center;
@@ -196,7 +238,8 @@
 }
 
 .tiktok-settings-field input,
-.tiktok-settings-field textarea {
+.tiktok-settings-field textarea,
+.tiktok-settings-field select {
   width: 100%;
   box-sizing: border-box;
   border: 1px solid #565962;
@@ -221,6 +264,54 @@
 
 .tiktok-settings-checkbox input {
   accent-color: #e50b4f;
+}
+
+.tiktok-individual-post-toolbar {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 12px 24px 0;
+}
+
+.tiktok-individual-creator-select-label {
+  flex: 1 1 240px;
+  max-width: 520px;
+}
+
+.tiktok-individual-creator-select {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid #565962;
+  border-radius: 5px;
+  padding: 7px 8px;
+  background: #17191d;
+  color: #f5f5f5;
+}
+
+.tiktok-individual-settings {
+  flex: 0 0 auto;
+}
+
+.tiktok-thumbnail-size-setting {
+  min-width: 200px;
+}
+
+.tiktok-thumbnail-size-setting input {
+  accent-color: #e50b4f;
+}
+
+.tiktok-individual-posts-pane .tiktok-settings {
+  margin-right: 24px;
+  margin-left: 24px;
+}
+
+.tiktok-grid.tiktok-creator-post-grid {
+  grid-template-columns: repeat(
+    auto-fill,
+    minmax(min(var(--tiktok-creator-post-size, 240px), 100%), 1fr)
+  );
 }
 
 .tiktok-save-settings {
@@ -278,7 +369,7 @@
   display: grid;
   grid-template-columns: repeat(
     auto-fill,
-    minmax(max(220px, calc(var(--tiktok-performer-image-size, 56px) + 160px)), 1fr)
+    minmax(max(260px, calc(var(--tiktok-performer-image-size, 56px) + 200px)), 1fr)
   );
   gap: 10px;
 }
@@ -294,6 +385,7 @@
 .tiktok-performer-heading {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   min-width: 0;
   gap: 9px;
   margin-bottom: 8px;
@@ -321,6 +413,7 @@
 }
 
 .tiktok-performer-name {
+  flex: 1 1 80px;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -397,7 +490,8 @@
 }
 
 .tiktok-hide-button,
-.tiktok-ignore-button {
+.tiktok-ignore-button,
+.tiktok-view-creator-posts {
   flex: 0 0 auto;
   border: 1px solid #565962;
   border-radius: 6px;
@@ -575,8 +669,23 @@
     padding-left: 14px;
   }
 
+  .tiktok-creator-subtabs {
+    padding-right: 14px;
+    padding-left: 14px;
+  }
+
+  .tiktok-individual-post-toolbar {
+    padding-right: 14px;
+    padding-left: 14px;
+  }
+
   .tiktok-settings {
     margin: 12px 0 0;
+  }
+
+  .tiktok-individual-posts-pane .tiktok-settings {
+    margin-right: 0;
+    margin-left: 0;
   }
 
   .tiktok-grid {

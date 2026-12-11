@@ -64,10 +64,19 @@ creators with a **Restore** action. Use **Ignore** on a video or photo card to
 hide that post; enable **Show Ignored Videos/Photos** to display ignored cards
 with a **Restore** action.
 
-The Videos tab checks Stash scene URLs and metadata for each post's TikTok URL
-or ID, and hides matching posts by default. Turn on **Show Already Downloaded
-Posts** to include them. This preference is stored locally in
-`visibility.json`.
+Open the **Creator Posts** subtab in the Creators page, or click **Posts** on a
+creator row, to load that creator's feed by itself. Its post limit, recent
+window, downloaded/ignored visibility, and thumbnail size are saved locally in
+`visibility.json` and do not change the Discover feed settings.
+
+The Videos tab checks Stash scene URLs for each post's TikTok URL or ID and
+hides matching posts by default. Turn on **Show Already Downloaded Posts** to
+include them. This preference is stored locally in `visibility.json`.
+
+Enable **Write debug log in plugin directory** under Creator Posts display
+settings to record feed and Stash lookup errors in
+`tiktok_discover.debug.log`. The log rotates at 1 MiB, keeping one previous
+file as `tiktok_discover.debug.log.1`.
 
 Use **Send to Downloader** on a post to add the original TikTok post URL to the
 fork's cross-tab queue and open its default `/downloader` route in a new tab.
@@ -85,4 +94,5 @@ gallery handling applies to queued post URLs; it does not fetch creator feeds.
 If gallery-dl is unavailable, TikTok Discover falls back to the metadata
 yt-dlp provides, which may not identify every photo carousel correctly. If a
 creator feed cannot be loaded, the panel reports the number of failed feeds
-and the Stash plugin log contains the individual error.
+and the failing creator's error. Enable the local debug log for detailed
+feed-fetch and Stash lookup diagnostics.

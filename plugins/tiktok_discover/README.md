@@ -22,9 +22,11 @@ small Stash image.
    so uninstall the upstream plugin before installing the fork.
 2. Configure its download path and yt-dlp executable. TikTok downloads can use
    the fork's optional gallery-dl fallback; configure **gallery-dl Path** if it
-   is not installed in the downloader's Python environment. **gallery-dl
-   Download Path** can optionally direct fallback downloads to a separate
-   directory.
+   is not installed in the downloader's Python environment. TikTok Discover
+   also uses that gallery-dl executable, when available, to distinguish photo
+   carousels from videos in creator feeds and create the correct `/photo/` or
+   `/video/` link. **gallery-dl Download Path** can optionally direct fallback
+   downloads to a separate directory.
 3. Install TikTok Discover in Stash and enable it.
 4. Add a public TikTok profile URL to the URL field of each Stash performer you
    want to follow. These creators are discovered automatically, regardless of
@@ -65,5 +67,7 @@ Stash Downloader yt-dlp path when available. TikTok cover thumbnails are
 loaded directly when possible, with the downloader's server-side image fetch
 as a fallback when browser content restrictions block them. The downloader's
 gallery handling applies to queued post URLs; it does not fetch creator feeds.
-If a creator feed cannot be loaded, the panel reports the number of failed
-feeds and the Stash plugin log contains the individual error.
+If gallery-dl is unavailable, TikTok Discover falls back to the metadata
+yt-dlp provides, which may not identify every photo carousel correctly. If a
+creator feed cannot be loaded, the panel reports the number of failed feeds
+and the Stash plugin log contains the individual error.

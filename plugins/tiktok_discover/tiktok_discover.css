@@ -308,10 +308,26 @@
 }
 
 .tiktok-thumbnail-link {
+  position: relative;
   display: block;
   aspect-ratio: 9 / 12;
   overflow: hidden;
   background: #111;
+}
+
+.tiktok-media-type {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  border: 1px solid rgb(255 255 255 / 28%);
+  border-radius: 4px;
+  padding: 3px 7px;
+  background: rgb(20 21 24 / 88%);
+  color: #fff;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
 }
 
 .tiktok-thumbnail {

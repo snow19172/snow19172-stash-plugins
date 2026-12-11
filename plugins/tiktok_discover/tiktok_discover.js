@@ -560,11 +560,12 @@
     const card = element("article", "tiktok-card");
     const ignored = currentIgnoredPosts.has(postKey(video.url));
     card.classList.toggle("tiktok-card-ignored", ignored);
+    const mediaLabel = video.mediaType === "photo" ? "Photo" : "Video";
     const thumbnailLink = element("a", "tiktok-thumbnail-link");
     thumbnailLink.href = video.url;
     thumbnailLink.target = "_blank";
     thumbnailLink.rel = "noopener noreferrer";
-    thumbnailLink.setAttribute("aria-label", "Open TikTok video");
+    thumbnailLink.setAttribute("aria-label", "Open TikTok " + mediaLabel.toLowerCase());
     if (video.thumbnail) {
       const image = element("img", "tiktok-thumbnail");
       image.alt = "";
@@ -575,7 +576,10 @@
           image.src = dataUrl;
         }).catch(function (error) {
           console.warn("[TikTok Discover] Cover image could not be loaded", error);
-          thumbnailLink.replaceChildren(element("div", "tiktok-no-thumbnail", "TikTok"));
+          thumbnailLink.replaceChildren(
+            element("div", "tiktok-no-thumbnail", "TikTok"),
+            element("span", "tiktok-media-type", mediaLabel),
+          );
         });
       };
       image.src = video.thumbnail;
@@ -583,13 +587,14 @@
     } else {
       thumbnailLink.appendChild(element("div", "tiktok-no-thumbnail", "TikTok"));
     }
+    thumbnailLink.appendChild(element("span", "tiktok-media-type", mediaLabel));
 
     const body = element("div", "tiktok-card-body");
     const creator = element("a", "tiktok-creator", video.creator || ("@" + video.handle));
     creator.href = video.profileUrl || ("https://www.tiktok.com/@" + encodeURIComponent(video.handle));
     creator.target = "_blank";
     creator.rel = "noopener noreferrer";
-    const title = element("p", "tiktok-title", video.title || "TikTok video");
+    const title = element("p", "tiktok-title", video.title || ("TikTok " + mediaLabel.toLowerCase()));
     const details = [formatDate(video.timestamp), formatViews(video.viewCount)].filter(Boolean).join(" · ");
     const metadata = element("div", "tiktok-metadata", details);
     if (ignored) metadata.appendChild(element("span", "tiktok-ignored-label", "Ignored"));

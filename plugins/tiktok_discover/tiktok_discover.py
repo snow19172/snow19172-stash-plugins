@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Fetch recent TikTok profile posts for the TikTok Discover Stash plugin."""
 
+import importlib.util
 import json
 import os
 import shutil
@@ -189,7 +190,7 @@ def stash_connection(fragment):
     return f"{scheme}://{host}:{port}/graphql", headers
 
 
-def get_downloader_ytdlp_path(fragment):
+def get_downloader_settings(fragment):
     url, headers = stash_connection(fragment)
     payload = json.dumps({"query": "query{configuration{plugins}}"}).encode("utf-8")
     request = urllib.request.Request(url, data=payload, headers=headers, method="POST")
@@ -198,17 +199,11 @@ def get_downloader_ytdlp_path(fragment):
     if body.get("errors"):
         raise RuntimeError("Unable to read Stash plugin settings")
     plugins = (body.get("data", {}).get("configuration", {}).get("plugins") or {})
-    downloader_settings = plugins.get(DOWNLOADER_ID) or {}
-    return downloader_settings.get("ytdlpPath") or ""
+    return plugins.get(DOWNLOADER_ID) or {}
 
 
-def ytdlp_command(fragment):
-    try:
-        configured_path = get_downloader_ytdlp_path(fragment)
-    except (OSError, ValueError, RuntimeError, urllib.error.URLError, json.JSONDecodeError) as error:
-        log_error(f"Could not read Stash Downloader yt-dlp setting: {error}")
-        configured_path = ""
-
+def ytdlp_command(downloader_settings):
+    configured_path = downloader_settings.get("ytdlpPath") or ""
     if configured_path:
         if os.path.isfile(configured_path):
             return [configured_path]
@@ -221,6 +216,95 @@ def ytdlp_command(fragment):
     if executable:
         return [executable]
     return [sys.executable, "-m", "yt_dlp"]
+
+
+def gallery_dl_command(downloader_settings):
+    configured_path = downloader_settings.get("galleryDlPath") or ""
+    if configured_path:
+        if os.path.isfile(configured_path):
+            return [configured_path]
+        found = shutil.which(configured_path)
+        if found:
+            return [found]
+        log_error("Configured Stash Downloader gallery-dl path was not found; trying PATH")
+
+    try:
+        if importlib.util.find_spec("gallery_dl") is not None:
+            return [sys.executable, "-m", "gallery_dl"]
+    except (ImportError, ValueError):
+        pass
+
+    executable = shutil.which("gallery-dl")
+    return [executable] if executable else []
+
+
+def gallery_post_metadata(command, profile_url, limit, proxy=""):
+    if not command or limit < 1:
+        return {}
+    arguments = command + [
+        "--dump-json",
+        "--no-colors",
+        "-o",
+        f"tiktok-range=1-{limit}",
+    ]
+    if proxy:
+        arguments.extend(["--proxy", proxy])
+    arguments.append(f"{profile_url}/posts")
+    try:
+        result = subprocess.run(
+            arguments,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=COMMAND_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        log_error(f"gallery-dl could not identify TikTok post types: {error}")
+        return {}
+
+    post_metadata = {}
+
+    def collect_metadata(value):
+        if isinstance(value, dict):
+            post_id = value.get("id")
+            post_type = value.get("post_type")
+            if post_id is not None and post_type in ("image", "video"):
+                metadata = {"mediaType": "photo" if post_type == "image" else "video"}
+                image_post = value.get("imagePost")
+                images = []
+                if isinstance(image_post, dict):
+                    images = image_post.get("images") or []
+                for image in images:
+                    image_data = image.get("imageURL") if isinstance(image, dict) else None
+                    image_urls = image_data.get("urlList") if isinstance(image_data, dict) else None
+                    if isinstance(image_urls, list) and image_urls and isinstance(image_urls[0], str):
+                        metadata["thumbnail"] = image_urls[0]
+                        break
+                post_metadata[str(post_id)] = metadata
+            for child in value.values():
+                collect_metadata(child)
+        elif isinstance(value, list):
+            for child in value:
+                collect_metadata(child)
+
+    try:
+        collect_metadata(json.loads(result.stdout))
+    except json.JSONDecodeError:
+        for line in result.stdout.splitlines():
+            try:
+                collect_metadata(json.loads(line))
+            except json.JSONDecodeError:
+                continue
+
+    if not post_metadata and result.returncode != 0:
+        detail = result.stderr.strip().splitlines()
+        if detail:
+            log_error(f"gallery-dl could not identify TikTok post types: {detail[-1][:300]}")
+    elif not post_metadata:
+        log_error("gallery-dl returned no TikTok post type metadata; using yt-dlp fallback")
+    return post_metadata
 
 
 def video_timestamp(entry):
@@ -236,21 +320,59 @@ def video_timestamp(entry):
     return None
 
 
-def video_url(entry, handle):
+def media_type(entry, gallery_metadata=None):
+    post_id = str(entry.get("id") or "")
+    post_metadata = (gallery_metadata or {}).get(post_id) or {}
+    if post_metadata.get("mediaType") in ("photo", "video"):
+        return post_metadata["mediaType"]
+    if "imagePost" in entry or entry.get("post_type") == "image":
+        return "photo"
+    if entry.get("post_type") == "video":
+        return "video"
+
+    for candidate in (entry.get("webpage_url"), entry.get("original_url"), entry.get("url")):
+        if not isinstance(candidate, str):
+            continue
+        path_segments = urllib.parse.urlsplit(candidate).path.split("/")
+        if "photo" in path_segments:
+            return "photo"
+
+    duration = entry.get("duration")
+    if isinstance(duration, (int, float)) and duration > 0:
+        return "video"
+    return "photo"
+
+
+def post_url(entry, handle, post_type="video"):
+    candidate_fallback = ""
     for candidate in (entry.get("webpage_url"), entry.get("original_url"), entry.get("url")):
         if isinstance(candidate, str) and candidate.startswith(("http://", "https://")):
             host = (urllib.parse.urlparse(candidate).hostname or "").lower()
             if host == "tiktok.com" or host.endswith(".tiktok.com"):
-                return candidate
+                parsed = urllib.parse.urlsplit(candidate)
+                path_segments = parsed.path.split("/")
+                for index, segment in enumerate(path_segments[:-1]):
+                    if segment in ("video", "photo") and path_segments[index + 1]:
+                        path_segments[index] = "photo" if post_type == "photo" else "video"
+                        return urllib.parse.urlunsplit(
+                            (parsed.scheme, parsed.netloc, "/".join(path_segments), "", "")
+                        )
+                candidate_fallback = candidate
 
     video_id = entry.get("id")
     if video_id:
-        return f"https://www.tiktok.com/@{urllib.parse.quote(handle, safe='._-')}/video/{urllib.parse.quote(str(video_id), safe='')}"
-    return ""
+        route = "photo" if post_type == "photo" else "video"
+        return (
+            f"https://www.tiktok.com/@{urllib.parse.quote(handle, safe='._-')}"
+            f"/{route}/{urllib.parse.quote(str(video_id), safe='')}"
+        )
+    return candidate_fallback
 
 
-def video_thumbnail(entry):
+def video_thumbnail(entry, gallery_thumbnail=""):
     candidates = []
+    if isinstance(gallery_thumbnail, str) and gallery_thumbnail:
+        candidates.append((gallery_thumbnail, float("inf")))
     thumbnail = entry.get("thumbnail")
     if isinstance(thumbnail, str):
         candidates.append((thumbnail, 0))
@@ -289,7 +411,13 @@ def fetch_creator(fragment, args):
     except (TypeError, ValueError):
         limit = DEFAULT_LIMIT
 
-    command = ytdlp_command(fragment) + [
+    try:
+        downloader_settings = get_downloader_settings(fragment)
+    except (OSError, ValueError, RuntimeError, urllib.error.URLError, json.JSONDecodeError) as error:
+        log_error(f"Could not read Stash Downloader settings: {error}")
+        downloader_settings = {}
+
+    command = ytdlp_command(downloader_settings) + [
         "--flat-playlist",
         "--dump-single-json",
         "--no-warnings",
@@ -329,11 +457,19 @@ def fetch_creator(fragment, args):
     if not isinstance(entries, list):
         entries = [data] if isinstance(data, dict) and data.get("id") else []
 
+    post_metadata = gallery_post_metadata(
+        gallery_dl_command(downloader_settings),
+        profile_url,
+        min(limit, len(entries)),
+        downloader_settings.get("httpProxy") or "",
+    )
     videos = []
     for entry in entries[:limit]:
         if not isinstance(entry, dict):
             continue
-        url = video_url(entry, handle)
+        gallery_item = post_metadata.get(str(entry.get("id") or ""), {})
+        post_type = media_type(entry, post_metadata)
+        url = post_url(entry, handle, post_type)
         if not url:
             continue
         videos.append(
@@ -343,8 +479,13 @@ def fetch_creator(fragment, args):
                 "handle": handle,
                 "profileUrl": profile_url,
                 "url": url,
-                "title": str(entry.get("title") or entry.get("description") or "TikTok video")[:500],
-                "thumbnail": video_thumbnail(entry),
+                "mediaType": post_type,
+                "title": str(
+                    entry.get("title")
+                    or entry.get("description")
+                    or f"TikTok {post_type}"
+                )[:500],
+                "thumbnail": video_thumbnail(entry, gallery_item.get("thumbnail", "")),
                 "timestamp": video_timestamp(entry),
                 "viewCount": entry.get("view_count"),
                 "duration": entry.get("duration"),

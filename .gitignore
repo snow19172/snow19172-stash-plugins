@@ -2,3 +2,6 @@
 */.lh/.*
 *.code-workspace
 *.log
+*.specstory*
+plugins/tiktok_discover/following.json
+*__pycache__*

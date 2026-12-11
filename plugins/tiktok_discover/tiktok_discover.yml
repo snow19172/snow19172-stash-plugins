@@ -1,0 +1,34 @@
+name: TikTok Discover
+description: Browse recent TikTok posts on a main-navigation page, grouped by Stash performer, and queue downloads through the TikTok-enabled Stash Downloader fork.
+version: 0.1.0
+url: https://github.com/snow19172/snow19172-stash-plugins
+
+settings:
+  creatorUrls:
+    displayName: Additional TikTok Creator URLs
+    description: Optional TikTok profile URLs, one per line. These are added to performers whose Stash URL field contains a TikTok profile.
+    type: STRING
+  videosPerCreator:
+    displayName: Videos Per Creator
+    description: Maximum recent posts fetched for each creator.
+    type: NUMBER
+  recentDays:
+    displayName: Recent Window (days)
+    description: Show posts from the last N days. Set to 0 to show all fetched posts.
+    type: NUMBER
+  showFollowingOnly:
+    displayName: Show Following Only
+    description: When enabled, fetch and display recent posts only from creators followed in the TikTok Discover panel. This can also be toggled in the panel and is saved to plugin settings.
+    type: BOOLEAN
+
+exec:
+  - python
+  - "{pluginDir}/tiktok_discover.py"
+
+interface: raw
+
+ui:
+  javascript:
+    - tiktok_discover.js
+  css:
+    - tiktok_discover.css

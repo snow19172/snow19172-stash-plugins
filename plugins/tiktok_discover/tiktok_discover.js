@@ -374,6 +374,13 @@
     return element("div", "tiktok-performer-avatar-fallback", initials || "?");
   }
 
+  function creatorGenderLabel(value) {
+    const gender = CREATOR_GENDERS.find(function (item) {
+      return item.value === value;
+    });
+    return gender ? gender.label : "Unknown / Unspecified";
+  }
+
   function parseOperationResult(value) {
     let result = value;
     if (typeof result === "string") {
@@ -629,7 +636,6 @@
   }
 
   function updateDownloadedPostLookup(videos) {
-    if (currentShowDownloadedPosts) return Promise.resolve();
     if (downloadedLookupPromise) return downloadedLookupPromise;
     if (!videos.length) {
       currentDownloadedPosts = new Set();
@@ -726,17 +732,18 @@
     const showDownloadedPosts = checkbox.checked;
     saveVisibilityLists(currentHiddenCreators, currentIgnoredPosts, showDownloadedPosts)
       .then(function () {
-        if (!showDownloadedPosts) {
-          return updateDownloadedPostLookup(currentVideos).catch(function (error) {
-            currentDownloadedPosts = new Set();
-            downloadedLookupLoaded = true;
-            showStatus(
-              "Preference saved, but Stash duplicate detection failed; downloaded posts may be shown. " +
-              (error.message || ""),
-              true,
-            );
-          });
-        }
+        return updateDownloadedPostLookup(currentVideos).catch(function (error) {
+          currentDownloadedPosts = new Set();
+          downloadedLookupLoaded = true;
+          const warning = showDownloadedPosts
+            ? "Downloaded badges may be missing."
+            : "Downloaded posts may still appear.";
+          showStatus(
+            "Preference saved, but Stash duplicate detection failed; " +
+            warning + " " + (error.message || ""),
+            true,
+          );
+        });
       }).then(function () {
         renderVideos(panel);
       }).catch(function (error) {
@@ -988,6 +995,12 @@
     thumbnailLink.target = "_blank";
     thumbnailLink.rel = "noopener noreferrer";
     thumbnailLink.setAttribute("aria-label", "Open TikTok " + mediaLabel.toLowerCase());
+    const downloadedBanner = alreadyDownloaded
+      ? element("span", "tiktok-downloaded-banner", "Downloaded")
+      : null;
+    if (downloadedBanner) {
+      downloadedBanner.setAttribute("aria-label", "Already downloaded to Stash");
+    }
     if (video.thumbnail) {
       const image = element("img", "tiktok-thumbnail");
       image.alt = "";
@@ -998,10 +1011,12 @@
           image.src = dataUrl;
         }).catch(function (error) {
           console.warn("[TikTok Discover] Cover image could not be loaded", error);
-          thumbnailLink.replaceChildren(
+          const fallbackElements = [
             element("div", "tiktok-no-thumbnail", "TikTok"),
             element("span", "tiktok-media-type", mediaLabel),
-          );
+          ];
+          if (downloadedBanner) fallbackElements.push(downloadedBanner);
+          thumbnailLink.replaceChildren.apply(thumbnailLink, fallbackElements);
         });
       };
       image.src = video.thumbnail;
@@ -1010,6 +1025,7 @@
       thumbnailLink.appendChild(element("div", "tiktok-no-thumbnail", "TikTok"));
     }
     thumbnailLink.appendChild(element("span", "tiktok-media-type", mediaLabel));
+    if (downloadedBanner) thumbnailLink.appendChild(downloadedBanner);
 
     const body = element("div", "tiktok-card-body");
     const creator = element("a", "tiktok-creator", video.creator || ("@" + video.handle));
@@ -1020,9 +1036,6 @@
     const details = [formatDate(video.timestamp), formatViews(video.viewCount)].filter(Boolean).join(" · ");
     const metadata = element("div", "tiktok-metadata", details);
     if (ignored) metadata.appendChild(element("span", "tiktok-ignored-label", "Ignored"));
-    if (alreadyDownloaded) {
-      metadata.appendChild(element("span", "tiktok-downloaded-label", "Already in Stash"));
-    }
     const actions = element("div", "tiktok-actions");
     const openLink = element("a", "tiktok-open-link", "Open TikTok");
     openLink.href = video.url;
@@ -1095,7 +1108,7 @@
         "Some selected creators are not loaded. Click Refresh Videos to fetch their posts.",
       ));
     }
-    if (!currentShowDownloadedPosts && currentVideos.length && !downloadedLookupLoaded) {
+    if (currentVideos.length && !downloadedLookupLoaded) {
       grid.replaceChildren(element("div", "tiktok-empty", "Checking Stash for previously downloaded posts…"));
       return;
     }
@@ -1148,9 +1161,12 @@
   function renderCreatorPosts(panel) {
     const grid = panel.querySelector(".tiktok-creator-post-grid");
     const select = panel.querySelector(".tiktok-individual-creator-select");
+    const creatorHeader = panel.querySelector(".tiktok-individual-creator-profile");
     const refreshButton = panel.querySelector(".tiktok-individual-refresh");
     const saveButton = panel.querySelector(".tiktok-save-individual-settings");
     grid.replaceChildren();
+    creatorHeader.replaceChildren();
+    creatorHeader.hidden = true;
     refreshButton.disabled =
       !creatorsLoaded || visibilityWriteInProgress || selectedCreatorPostsLoadInProgress;
     saveButton.disabled = !creatorsLoaded || visibilityWriteInProgress;
@@ -1170,6 +1186,35 @@
       return;
     }
     select.value = selectedCreatorPostUrl;
+    creatorHeader.hidden = false;
+    const avatar = creator.id && creator.image
+      ? element("img", "tiktok-individual-creator-image")
+      : makePerformerAvatarFallback(creator.name);
+    if (avatar.tagName === "IMG") {
+      avatar.src = "/performer/" + encodeURIComponent(creator.id) + "/image";
+      avatar.alt = "";
+      avatar.loading = "lazy";
+      avatar.onerror = function () {
+        const fallback = makePerformerAvatarFallback(creator.name);
+        fallback.classList.add("tiktok-individual-creator-image-fallback");
+        avatar.replaceWith(fallback);
+      };
+    } else {
+      avatar.classList.add("tiktok-individual-creator-image-fallback");
+    }
+    const profileDetails = element("div", "tiktok-individual-creator-details");
+    const creatorName = creator.id
+      ? element("a", "tiktok-individual-creator-name tiktok-individual-creator-profile-link", creator.name)
+      : element("h3", "tiktok-individual-creator-name", creator.name);
+    if (creator.id) {
+      creatorName.href = "/performers/" + encodeURIComponent(creator.id);
+      creatorName.title = "Open performer in Stash";
+    }
+    profileDetails.append(
+      creatorName,
+      element("div", "tiktok-individual-creator-gender", "Gender: " + creatorGenderLabel(creator.gender)),
+    );
+    creatorHeader.append(avatar, profileDetails);
     if (selectedCreatorPostsLoadInProgress) {
       grid.appendChild(element("div", "tiktok-empty", "Loading posts for @" + creator.handle + "…"));
       return;
@@ -1178,8 +1223,7 @@
       grid.appendChild(element("div", "tiktok-empty", "Select Posts on a creator to load their feed."));
       return;
     }
-    if (!creatorPostsSettings.showDownloadedPosts &&
-        selectedCreatorPosts.length &&
+    if (selectedCreatorPosts.length &&
         !selectedCreatorPostsDownloadedLoaded) {
       grid.appendChild(element("div", "tiktok-empty", "Checking Stash for downloaded posts…"));
       return;
@@ -1235,10 +1279,6 @@
       if (requestId !== selectedCreatorPostsRequestId) return false;
       selectedCreatorPosts = posts;
       selectedCreatorPostsLoaded = true;
-      if (creatorPostsSettings.showDownloadedPosts) {
-        selectedCreatorPostsDownloadedLoaded = true;
-        return true;
-      }
       return findDownloadedPostKeys(posts).then(function (downloaded) {
         if (requestId !== selectedCreatorPostsRequestId) return false;
         selectedCreatorPostsDownloaded = downloaded;
@@ -1535,14 +1575,12 @@
         currentDownloadedPosts = new Set();
         downloadedLookupLoaded = false;
         let duplicateCheckError = "";
-        const duplicateCheck = currentShowDownloadedPosts
-          ? Promise.resolve()
-          : updateDownloadedPostLookup(currentVideos).catch(function (error) {
-            currentDownloadedPosts = new Set();
-            downloadedLookupLoaded = true;
-            duplicateCheckError = error.message || "Stash query failed";
-            recordDebugFailure("Downloaded-post lookup failed: " + duplicateCheckError);
-          });
+        const duplicateCheck = updateDownloadedPostLookup(currentVideos).catch(function (error) {
+          currentDownloadedPosts = new Set();
+          downloadedLookupLoaded = true;
+          duplicateCheckError = error.message || "Stash query failed";
+          recordDebugFailure("Downloaded-post lookup failed: " + duplicateCheckError);
+        });
         return duplicateCheck.then(function () {
           renderVideos(panel);
           const warnings = [];
@@ -1634,6 +1672,12 @@
     creatorPostsPane.hidden = true;
     creatorPostsPane.setAttribute("role", "tabpanel");
     creatorPostsPane.setAttribute("aria-label", "Individual creator posts");
+    const individualCreatorProfile = element(
+      "section",
+      "tiktok-individual-creator-profile",
+    );
+    individualCreatorProfile.hidden = true;
+    individualCreatorProfile.setAttribute("aria-label", "Selected creator profile");
 
     const genderFilter = element("section", "tiktok-gender-filter");
     genderFilter.appendChild(element("h3", "", "Creator genders"));
@@ -1877,7 +1921,12 @@
     );
     individualSettings.appendChild(individualSettingsGrid);
     const individualPostGrid = element("div", "tiktok-grid tiktok-creator-post-grid");
-    creatorPostsPane.append(individualPostToolbar, individualSettings, individualPostGrid);
+    creatorPostsPane.append(
+      individualCreatorProfile,
+      individualPostToolbar,
+      individualSettings,
+      individualPostGrid,
+    );
     creatorsPane.append(creatorSubtabs, creatorManagePane, creatorPostsPane);
 
     const videosPane = element("section", "tiktok-tab-pane");

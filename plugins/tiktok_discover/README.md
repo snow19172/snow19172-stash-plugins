@@ -68,10 +68,14 @@ Open the **Creator Posts** subtab in the Creators page, or click **Posts** on a
 creator row, to load that creator's feed by itself. Its post limit, recent
 window, downloaded/ignored visibility, and thumbnail size are saved locally in
 `visibility.json` and do not change the Discover feed settings.
+The Creator Posts view shows the selected creator's Stash image and gender.
+When matched to a Stash performer, their name links back to that performer page.
 
-The Videos tab checks Stash scene URLs for each post's TikTok URL or ID and
-hides matching posts by default. Turn on **Show Already Downloaded Posts** to
-include them. This preference is stored locally in `visibility.json`.
+Videos and Creator Posts check Stash scene URLs for each post's TikTok URL or
+ID. The Videos tab hides matching posts by default; turn on **Show Already
+Downloaded Posts** to include them. Downloaded posts shown in either view have a
+translucent green **Downloaded** banner over the right edge of their thumbnail.
+Visibility preferences are stored locally in `visibility.json`.
 
 Enable **Write debug log in plugin directory** under Creator Posts display
 settings to record feed and Stash lookup errors in

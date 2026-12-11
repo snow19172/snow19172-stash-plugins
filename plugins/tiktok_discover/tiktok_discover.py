@@ -19,6 +19,7 @@ DEFAULT_LIMIT = 10
 MAX_LIMIT = 50
 COMMAND_TIMEOUT_SECONDS = 45
 FOLLOWING_FILENAME = "following.json"
+VISIBILITY_FILENAME = "visibility.json"
 
 
 def log_error(message):
@@ -59,6 +60,46 @@ def following_file_path():
     return os.path.join(os.path.dirname(os.path.abspath(__file__)), FOLLOWING_FILENAME)
 
 
+def visibility_file_path():
+    return os.path.join(os.path.dirname(os.path.abspath(__file__)), VISIBILITY_FILENAME)
+
+
+def normalize_post_url(value):
+    if not isinstance(value, str):
+        raise ValueError("Ignored post URL must be a string")
+    parsed = urllib.parse.urlsplit(value.strip())
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme not in ("http", "https") or not (
+        host == "tiktok.com" or host.endswith(".tiktok.com")
+    ):
+        raise ValueError("Only TikTok post URLs can be ignored")
+    path = parsed.path.rstrip("/")
+    if not path:
+        raise ValueError("TikTok post URL must include a post path")
+    path = urllib.parse.quote(urllib.parse.unquote(path), safe="/@._~-")
+    return "https://www.tiktok.com" + path
+
+
+def write_plugin_json(path, data):
+    temporary_path = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=os.path.dirname(path),
+            prefix=f".{os.path.basename(path)}.",
+            suffix=".tmp",
+            delete=False,
+        ) as file:
+            temporary_path = file.name
+            json.dump(data, file, ensure_ascii=True, indent=2)
+            file.write("\n")
+        os.replace(temporary_path, path)
+    finally:
+        if temporary_path and os.path.exists(temporary_path):
+            os.unlink(temporary_path)
+
+
 def read_following():
     path = following_file_path()
     try:
@@ -85,25 +126,48 @@ def write_following(values):
         _, profile_url = normalize_profile_url(value)
         following.add(profile_url)
 
-    path = following_file_path()
-    temporary_path = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            dir=os.path.dirname(path),
-            prefix=f".{FOLLOWING_FILENAME}.",
-            suffix=".tmp",
-            delete=False,
-        ) as file:
-            temporary_path = file.name
-            json.dump({"following": sorted(following)}, file, ensure_ascii=True, indent=2)
-            file.write("\n")
-        os.replace(temporary_path, path)
-    finally:
-        if temporary_path and os.path.exists(temporary_path):
-            os.unlink(temporary_path)
+    write_plugin_json(following_file_path(), {"following": sorted(following)})
     return sorted(following)
+
+
+def read_visibility():
+    try:
+        with open(visibility_file_path(), "r", encoding="utf-8") as file:
+            data = json.load(file)
+    except FileNotFoundError:
+        return {"hiddenCreators": [], "ignoredPosts": []}
+    if not isinstance(data, dict):
+        raise ValueError(f"{VISIBILITY_FILENAME} has an invalid format")
+
+    hidden_values = data.get("hiddenCreators", [])
+    ignored_values = data.get("ignoredPosts", [])
+    if not isinstance(hidden_values, list) or not isinstance(ignored_values, list):
+        raise ValueError(f"{VISIBILITY_FILENAME} has an invalid format")
+
+    hidden_creators = {
+        normalize_profile_url(value)[1] for value in hidden_values
+    }
+    ignored_posts = {normalize_post_url(value) for value in ignored_values}
+    return {
+        "hiddenCreators": sorted(hidden_creators),
+        "ignoredPosts": sorted(ignored_posts),
+    }
+
+
+def write_visibility(hidden_values, ignored_values):
+    if not isinstance(hidden_values, list) or not isinstance(ignored_values, list):
+        raise ValueError("Hidden creators and ignored posts must be arrays")
+
+    hidden_creators = {
+        normalize_profile_url(value)[1] for value in hidden_values
+    }
+    ignored_posts = {normalize_post_url(value) for value in ignored_values}
+    visibility = {
+        "hiddenCreators": sorted(hidden_creators),
+        "ignoredPosts": sorted(ignored_posts),
+    }
+    write_plugin_json(visibility_file_path(), visibility)
+    return visibility
 
 
 def stash_connection(fragment):
@@ -173,7 +237,7 @@ def video_timestamp(entry):
 
 
 def video_url(entry, handle):
-    for candidate in (entry.get("webpage_url"), entry.get("original_url")):
+    for candidate in (entry.get("webpage_url"), entry.get("original_url"), entry.get("url")):
         if isinstance(candidate, str) and candidate.startswith(("http://", "https://")):
             host = (urllib.parse.urlparse(candidate).hostname or "").lower()
             if host == "tiktok.com" or host.endswith(".tiktok.com"):
@@ -299,6 +363,15 @@ def main():
         elif mode == "write_following":
             following = get_arg(args, "following", [])
             emit_result({"ok": True, "following": write_following(following)})
+        elif mode == "read_visibility":
+            emit_result({"ok": True, **read_visibility()})
+        elif mode == "write_visibility":
+            hidden_creators = get_arg(args, "hiddenCreators", [])
+            ignored_posts = get_arg(args, "ignoredPosts", [])
+            emit_result({
+                "ok": True,
+                **write_visibility(hidden_creators, ignored_posts),
+            })
         elif mode == "fetch_creator":
             emit_result(fetch_creator(fragment, args))
         else:

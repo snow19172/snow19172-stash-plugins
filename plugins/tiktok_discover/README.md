@@ -10,7 +10,7 @@ small Stash image.
 
 - Stash with plugin support
 - Python 3
-- A writable TikTok Discover plugin directory (used to store the local follow list)
+- A writable TikTok Discover plugin directory (used to store local follow and visibility lists)
 - [snow19172's TikTok-enabled Stash Downloader fork](https://github.com/snow19172/Stash-Downloader-fork) installed
 - `yt-dlp` available to the plugin, either on `PATH` or through the yt-dlp path
   configured in Stash Downloader
@@ -37,23 +37,33 @@ small Stash image.
 
 Use **Save Settings** to apply the in-page values for Additional TikTok Creator
 URLs, **Recent Window (days)**, **Show Following Only**, and **Videos Per
-Creator**. The recent window controls which fetched posts are displayed; set it
-to `0` to show all fetched posts. Videos Per Creator accepts values from 1 to
-50. Follows are saved in `following.json` in the TikTok Discover plugin
-directory and are independent of Stash favorites. Enable **Show Following
-Only** to fetch and display posts only from followed creators. Turn it off to
-browse all creators and manage the follow list.
+Creator**, **Show Hidden Creators**, and **Show Ignored Videos/Photos**. The
+recent window controls which fetched posts are displayed; set it to `0` to show
+all fetched posts. Videos Per Creator accepts values from 1 to 50. Follows are
+saved in `following.json` and creator/post visibility choices in
+`visibility.json`, both in the TikTok Discover plugin directory. Follows remain
+independent of Stash favorites. Enable **Show Following Only** to fetch and
+display posts only from followed creators. Turn it off to browse all creators
+and manage the follow list.
 
-Use **Download** on a post to queue its TikTok URL with
-the fork's **Download Video** task. TikTok downloads are processed by the fork,
-which can use yt-dlp and fall back to gallery-dl. TikTok plugin settings for
-the download path, quality, proxy, yt-dlp path, gallery-dl path, and
-gallery-dl download path are forwarded to that task.
+Use **Hide** beside a creator to remove them from the creator selection area
+and their posts from the feed. Enable **Show Hidden Creators** to list hidden
+creators with a **Restore** action. Use **Ignore** on a video or photo card to
+hide that post; enable **Show Ignored Videos/Photos** to display ignored cards
+with a **Restore** action.
+
+Use **Send to Downloader** on a post to add the original TikTok post URL to the
+fork's cross-tab queue and open its default `/downloader` route in a new tab.
+The downloader handles its own persistent queue and metadata rather than
+TikTok Discover invoking a backend download task directly. This lets the fork
+route videos and photo galleries through its normal import flow. Review and
+import the queued item in Stash Downloader; its Auto-Import option can be used
+for batch importing pending items.
 
 Creator feeds are fetched server-side with yt-dlp using the configured
 Stash Downloader yt-dlp path when available. TikTok cover thumbnails are
 loaded directly when possible, with the downloader's server-side image fetch
-as a fallback when browser content restrictions block them. The gallery-dl
-fallback applies to queued downloads; it does not fetch creator feeds. If a
-creator feed cannot be loaded, the panel reports the number of failed feeds
-and the Stash plugin log contains the individual error.
+as a fallback when browser content restrictions block them. The downloader's
+gallery handling applies to queued post URLs; it does not fetch creator feeds.
+If a creator feed cannot be loaded, the panel reports the number of failed
+feeds and the Stash plugin log contains the individual error.

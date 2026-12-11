@@ -20,6 +20,14 @@ settings:
     displayName: Show Following Only
     description: When enabled, fetch and display recent posts only from creators followed in the TikTok Discover panel. This can also be toggled in the panel and is saved to plugin settings.
     type: BOOLEAN
+  showHiddenCreators:
+    displayName: Show Hidden Creators
+    description: Display creators hidden from the creator selection area and include their posts in the feed.
+    type: BOOLEAN
+  showIgnoredPosts:
+    displayName: Show Ignored Videos/Photos
+    description: Display videos and photos ignored from the TikTok Discover feed so they can be restored.
+    type: BOOLEAN
 
 exec:
   - python

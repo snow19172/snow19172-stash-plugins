@@ -12,8 +12,13 @@
   let settingsPromise;
   let currentCreators = [];
   let currentFollowing = new Set();
+  let currentHiddenCreators = new Set();
+  let currentIgnoredPosts = new Set();
+  let currentVideos = [];
   let currentSettings = {};
+  let currentDownloaderSettings = {};
   let followingWriteInProgress = false;
+  let visibilityWriteInProgress = false;
 
   function gql(query, variables) {
     return fetch("/graphql", {
@@ -94,6 +99,22 @@
     return profile.url.toLowerCase();
   }
 
+  function postKey(url) {
+    try {
+      const parsed = new URL(String(url || "").trim());
+      const host = parsed.hostname.toLowerCase();
+      if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+          (host !== "tiktok.com" && !host.endsWith(".tiktok.com"))) {
+        throw new Error("Ignored post URL is not from TikTok");
+      }
+      const path = parsed.pathname.replace(/\/+$/, "");
+      if (!path) throw new Error("Ignored TikTok post URL has no path");
+      return ("https://www.tiktok.com" + path).toLowerCase();
+    } catch (error) {
+      throw new Error("Saved TikTok post URL is invalid");
+    }
+  }
+
   function getCreators(settings) {
     return gql(
       "query{findPerformers(filter:{per_page:-1}){performers{id name urls image_path}}}",
@@ -137,8 +158,21 @@
       list.appendChild(element("div", "tiktok-creator-empty", "No TikTok creator URLs found."));
       return;
     }
+    const creatorsToShow = currentCreators.filter(function (creator) {
+      return showHiddenCreators(currentSettings) ||
+        !currentHiddenCreators.has(creatorKey(creator.url));
+    });
+    if (!creatorsToShow.length) {
+      list.appendChild(element(
+        "div",
+        "tiktok-creator-empty",
+        "All creators are hidden. Enable Show Hidden Creators in TikTok Discover Settings to restore them.",
+      ));
+      return;
+    }
+
     const groups = new Map();
-    currentCreators.forEach(function (creator) {
+    creatorsToShow.forEach(function (creator) {
       const key = creator.id ? "performer:" + creator.id : "additional-creators";
       if (!groups.has(key)) {
         groups.set(key, {
@@ -177,10 +211,13 @@
 
       group.creators.forEach(function (creator) {
         const row = element("div", "tiktok-creator-row");
+        const hidden = currentHiddenCreators.has(creatorKey(creator.url));
+        row.classList.toggle("tiktok-creator-hidden", hidden);
         const profileLink = element("a", "tiktok-creator-profile", "@" + creator.handle);
         profileLink.href = creator.url;
         profileLink.target = "_blank";
         profileLink.rel = "noopener noreferrer";
+        const creatorActions = element("div", "tiktok-creator-actions");
         const followButton = element(
           "button",
           "tiktok-follow-button",
@@ -218,7 +255,15 @@
             renderCreators(panel);
           });
         });
-        row.append(profileLink, followButton);
+        const hideButton = element("button", "tiktok-hide-button", hidden ? "Restore" : "Hide");
+        hideButton.type = "button";
+        hideButton.disabled = visibilityWriteInProgress;
+        hideButton.title = hidden ? "Restore this creator" : "Hide this creator and their posts";
+        hideButton.addEventListener("click", function () {
+          toggleCreatorHidden(panel, creator);
+        });
+        creatorActions.append(followButton, hideButton);
+        row.append(profileLink, creatorActions);
         profiles.appendChild(row);
       });
 
@@ -271,6 +316,18 @@
     });
   }
 
+  function readVisibility() {
+    return runPluginOperation(PLUGIN_ID, { mode: "read_visibility" }).then(function (result) {
+      if (!Array.isArray(result.hiddenCreators) || !Array.isArray(result.ignoredPosts)) {
+        throw new Error("TikTok hidden-item list has an invalid format");
+      }
+      return {
+        hiddenCreators: new Set(result.hiddenCreators.map(creatorKey)),
+        ignoredPosts: new Set(result.ignoredPosts.map(postKey)),
+      };
+    });
+  }
+
   function fetchCreatorVideos(creator, limit) {
     return runPluginOperation(PLUGIN_ID, {
       mode: "fetch_creator",
@@ -282,8 +339,70 @@
     });
   }
 
+  function isSettingEnabled(value) {
+    return value === true || value === "true";
+  }
+
   function isFollowingOnly(settings) {
-    return settings.showFollowingOnly === true || settings.showFollowingOnly === "true";
+    return isSettingEnabled(settings.showFollowingOnly);
+  }
+
+  function showHiddenCreators(settings) {
+    return isSettingEnabled(settings.showHiddenCreators);
+  }
+
+  function showIgnoredPosts(settings) {
+    return isSettingEnabled(settings.showIgnoredPosts);
+  }
+
+  function saveVisibilityLists(hiddenCreators, ignoredPosts) {
+    return runPluginOperation(PLUGIN_ID, {
+      mode: "write_visibility",
+      hiddenCreators: Array.from(hiddenCreators),
+      ignoredPosts: Array.from(ignoredPosts),
+    }).then(function (result) {
+      if (!Array.isArray(result.hiddenCreators) || !Array.isArray(result.ignoredPosts)) {
+        throw new Error("TikTok hidden-item list could not be saved");
+      }
+      currentHiddenCreators = new Set(result.hiddenCreators.map(creatorKey));
+      currentIgnoredPosts = new Set(result.ignoredPosts.map(postKey));
+    });
+  }
+
+  function toggleCreatorHidden(panel, creator) {
+    if (visibilityWriteInProgress) return;
+    visibilityWriteInProgress = true;
+    const hiddenCreators = new Set(currentHiddenCreators);
+    const key = creatorKey(creator.url);
+    if (hiddenCreators.has(key)) hiddenCreators.delete(key);
+    else hiddenCreators.add(key);
+
+    saveVisibilityLists(hiddenCreators, currentIgnoredPosts).then(function () {
+      renderCreators(panel);
+      refresh(panel);
+    }).catch(function (error) {
+      showStatus(error.message || "Could not update hidden TikTok creators", true);
+    }).finally(function () {
+      visibilityWriteInProgress = false;
+      renderCreators(panel);
+    });
+  }
+
+  function togglePostIgnored(panel, video) {
+    if (visibilityWriteInProgress) return;
+    visibilityWriteInProgress = true;
+    const ignoredPosts = new Set(currentIgnoredPosts);
+    const key = postKey(video.url);
+    if (ignoredPosts.has(key)) ignoredPosts.delete(key);
+    else ignoredPosts.add(key);
+
+    saveVisibilityLists(currentHiddenCreators, ignoredPosts).catch(function (error) {
+      showStatus(error.message || "Could not update ignored TikTok posts", true);
+    }).finally(function () {
+      visibilityWriteInProgress = false;
+      renderCreators(panel);
+      renderVideos(panel, currentVideos, currentSettings, currentDownloaderSettings);
+    });
   }
 
   function updatePluginSettings(updatedSettings) {
@@ -324,6 +443,8 @@
     page.querySelector(".tiktok-videos-per-creator-input").value =
       Number(settings.videosPerCreator) || DEFAULT_VIDEOS_PER_CREATOR;
     page.querySelector(".tiktok-following-only-input").checked = isFollowingOnly(settings);
+    page.querySelector(".tiktok-show-hidden-creators-input").checked = showHiddenCreators(settings);
+    page.querySelector(".tiktok-show-ignored-posts-input").checked = showIgnoredPosts(settings);
   }
 
   function savePageSettings(page) {
@@ -334,6 +455,8 @@
     const recentDays = Number(recentDaysValue);
     const videosPerCreator = Number(videosPerCreatorValue);
     const showFollowingOnly = page.querySelector(".tiktok-following-only-input").checked;
+    const showHiddenCreatorsValue = page.querySelector(".tiktok-show-hidden-creators-input").checked;
+    const showIgnoredPostsValue = page.querySelector(".tiktok-show-ignored-posts-input").checked;
 
     try {
       validateCreatorUrls(creatorUrls);
@@ -356,6 +479,8 @@
       recentDays: recentDays,
       videosPerCreator: videosPerCreator,
       showFollowingOnly: showFollowingOnly,
+      showHiddenCreators: showHiddenCreatorsValue,
+      showIgnoredPosts: showIgnoredPostsValue,
     };
     updatePluginSettings(settings).then(function () {
       currentSettings = Object.assign({}, currentSettings, settings);
@@ -390,39 +515,17 @@
     return request;
   }
 
-  function queueDownload(video, button, downloaderSettings) {
-    button.disabled = true;
-    button.textContent = "Queueing…";
-    const args = {
-      mode: "download",
-      url: video.url,
-      filename: video.title,
-    };
-    if (downloaderSettings.serverDownloadPath) args.output_dir = downloaderSettings.serverDownloadPath;
-    if (downloaderSettings.downloadQuality) args.quality = downloaderSettings.downloadQuality;
-    if (downloaderSettings.httpProxy) args.proxy = downloaderSettings.httpProxy;
-    if (downloaderSettings.ytdlpPath) args.ytdlp_path = downloaderSettings.ytdlpPath;
-    if (downloaderSettings.galleryDlPath) args.gallery_dl_path = downloaderSettings.galleryDlPath;
-    if (downloaderSettings.galleryDlDownloadPath) {
-      args.gallery_dl_download_path = downloaderSettings.galleryDlDownloadPath;
+  function enqueueDownloaderUrl(url) {
+    const key = "stash-downloader-external-queue";
+    const stored = window.localStorage.getItem(key);
+    const queue = stored ? JSON.parse(stored) : [];
+    if (!Array.isArray(queue)) {
+      throw new Error("Stash Downloader's external queue has an invalid format");
     }
-    return gql(
-      "mutation($plugin_id:ID!,$task_name:String,$args_map:Map){runPluginTask(plugin_id:$plugin_id,task_name:$task_name,args_map:$args_map)}",
-      {
-        plugin_id: DOWNLOADER_ID,
-        task_name: "Download Video",
-        args_map: args,
-      },
-    ).then(function (data) {
-      const job = data.runPluginTask;
-      if (!job) throw new Error("Stash Downloader did not return a job");
-      button.textContent = "Queued";
-      button.classList.add("tiktok-download-queued");
-    }).catch(function (error) {
-      button.disabled = false;
-      button.textContent = "Download";
-      showStatus(error.message, true);
-    });
+    if (!queue.some(function (item) { return item && item.url === url; })) {
+      queue.push({ url: url, contentType: "auto" });
+      window.localStorage.setItem(key, JSON.stringify(queue));
+    }
   }
 
   function element(tag, className, text) {
@@ -453,8 +556,10 @@
     status.hidden = !message;
   }
 
-  function makeCard(video, downloaderSettings) {
+  function makeCard(panel, video, downloaderSettings) {
     const card = element("article", "tiktok-card");
+    const ignored = currentIgnoredPosts.has(postKey(video.url));
+    card.classList.toggle("tiktok-card-ignored", ignored);
     const thumbnailLink = element("a", "tiktok-thumbnail-link");
     thumbnailLink.href = video.url;
     thumbnailLink.target = "_blank";
@@ -487,18 +592,34 @@
     const title = element("p", "tiktok-title", video.title || "TikTok video");
     const details = [formatDate(video.timestamp), formatViews(video.viewCount)].filter(Boolean).join(" · ");
     const metadata = element("div", "tiktok-metadata", details);
+    if (ignored) metadata.appendChild(element("span", "tiktok-ignored-label", "Ignored"));
     const actions = element("div", "tiktok-actions");
     const openLink = element("a", "tiktok-open-link", "Open TikTok");
     openLink.href = video.url;
     openLink.target = "_blank";
     openLink.rel = "noopener noreferrer";
-    const downloadButton = element("button", "tiktok-download-button", "Download");
-    downloadButton.type = "button";
-    downloadButton.addEventListener("click", function () {
-      queueDownload(video, downloadButton, downloaderSettings);
+    const downloadButton = element("a", "tiktok-download-button", "Send to Downloader");
+    downloadButton.href = "/downloader";
+    downloadButton.target = "_blank";
+    downloadButton.rel = "noopener noreferrer";
+    downloadButton.setAttribute("aria-label", "Send TikTok URL to Stash Downloader");
+    downloadButton.addEventListener("click", function (event) {
+      try {
+        enqueueDownloaderUrl(video.url);
+      } catch (error) {
+        event.preventDefault();
+        showStatus(error.message || "Could not send URL to Stash Downloader", true);
+      }
+    });
+    const ignoreButton = element("button", "tiktok-ignore-button", ignored ? "Restore" : "Ignore");
+    ignoreButton.type = "button";
+    ignoreButton.disabled = visibilityWriteInProgress;
+    ignoreButton.title = ignored ? "Restore this post" : "Ignore this video or photo";
+    ignoreButton.addEventListener("click", function () {
+      togglePostIgnored(panel, video);
     });
 
-    actions.append(openLink, downloadButton);
+    actions.append(openLink, downloadButton, ignoreButton);
     body.append(creator, title, metadata, actions);
     card.append(thumbnailLink, body);
     return card;
@@ -507,21 +628,30 @@
   function renderVideos(panel, videos, settings, downloaderSettings) {
     const grid = panel.querySelector(".tiktok-grid");
     grid.replaceChildren();
+    currentVideos = videos.slice();
+    currentSettings = settings;
+    currentDownloaderSettings = downloaderSettings;
     const configuredDays = settings.recentDays;
     const recentDays = configuredDays === undefined || configuredDays === null || configuredDays === ""
       ? DEFAULT_RECENT_DAYS
       : Math.max(0, Number(configuredDays) || 0);
     const cutoff = recentDays > 0 ? Date.now() - recentDays * 86400000 : 0;
-    const visible = videos.filter(function (video) {
+    const recent = videos.filter(function (video) {
       return !cutoff || !video.timestamp || video.timestamp * 1000 >= cutoff;
     });
+    const visible = recent.filter(function (video) {
+      return showIgnoredPosts(settings) || !currentIgnoredPosts.has(postKey(video.url));
+    });
     if (!visible.length) {
-      grid.appendChild(element("div", "tiktok-empty", "No recent TikToks found for these creators."));
+      const message = recent.length
+        ? "All recent posts are ignored. Enable Show Ignored Videos/Photos in TikTok Discover Settings to restore them."
+        : "No recent TikToks found for these creators.";
+      grid.appendChild(element("div", "tiktok-empty", message));
       return;
     }
     visible.sort(function (a, b) { return (b.timestamp || 0) - (a.timestamp || 0); });
     visible.forEach(function (video) {
-      grid.appendChild(makeCard(video, downloaderSettings));
+      grid.appendChild(makeCard(panel, video, downloaderSettings));
     });
   }
 
@@ -549,20 +679,31 @@
       const settings = plugins[PLUGIN_ID] || {};
       const downloaderSettings = plugins[DOWNLOADER_ID] || {};
       currentSettings = settings;
+      currentDownloaderSettings = downloaderSettings;
       populateSettings(panel, settings);
-      return Promise.all([getCreators(settings), readFollowing()]).then(function (results) {
+      return Promise.all([getCreators(settings), readFollowing(), readVisibility()]).then(function (results) {
         const creators = results[0];
         currentCreators = creators;
         currentFollowing = results[1];
+        currentHiddenCreators = results[2].hiddenCreators;
+        currentIgnoredPosts = results[2].ignoredPosts;
         renderCreators(panel);
         if (!creators.length) {
           grid.replaceChildren(element("div", "tiktok-empty", "No TikTok creator URLs found. Add a TikTok URL to a Stash performer, or use the plugin’s Additional TikTok Creator URLs setting."));
           return;
         }
+        const creatorsToFetch = creators.filter(function (creator) {
+          return showHiddenCreators(settings) ||
+            !currentHiddenCreators.has(creatorKey(creator.url));
+        });
+        if (!creatorsToFetch.length) {
+          grid.replaceChildren(element("div", "tiktok-empty", "All creators are hidden. Enable Show Hidden Creators in TikTok Discover Settings to restore them."));
+          return;
+        }
         const onlyFollowing = isFollowingOnly(settings);
         const selectedCreators = onlyFollowing
-          ? creators.filter(function (creator) { return currentFollowing.has(creatorKey(creator.url)); })
-          : creators;
+          ? creatorsToFetch.filter(function (creator) { return currentFollowing.has(creatorKey(creator.url)); })
+          : creatorsToFetch;
         if (!selectedCreators.length) {
           grid.replaceChildren(element("div", "tiktok-empty", "No creators are followed yet. Use Follow above, or disable Show Following Only in the plugin settings."));
           return;
@@ -644,12 +785,28 @@
     videosPerCreatorInput.step = "1";
     videosPerCreatorLabel.appendChild(videosPerCreatorInput);
 
-    const followingLabel = element("label", "tiktok-settings-following");
+    const followingLabel = element("label", "tiktok-settings-checkbox");
     const followingInput = element("input", "tiktok-following-only-input");
     followingInput.type = "checkbox";
     followingLabel.append(
       followingInput,
       element("span", "", "Show Following Only"),
+    );
+
+    const showHiddenCreatorsLabel = element("label", "tiktok-settings-checkbox");
+    const showHiddenCreatorsInput = element("input", "tiktok-show-hidden-creators-input");
+    showHiddenCreatorsInput.type = "checkbox";
+    showHiddenCreatorsLabel.append(
+      showHiddenCreatorsInput,
+      element("span", "", "Show Hidden Creators"),
+    );
+
+    const showIgnoredPostsLabel = element("label", "tiktok-settings-checkbox");
+    const showIgnoredPostsInput = element("input", "tiktok-show-ignored-posts-input");
+    showIgnoredPostsInput.type = "checkbox";
+    showIgnoredPostsLabel.append(
+      showIgnoredPostsInput,
+      element("span", "", "Show Ignored Videos/Photos"),
     );
 
     const saveButton = element("button", "tiktok-save-settings", "Save Settings");
@@ -660,6 +817,8 @@
       recentDaysLabel,
       videosPerCreatorLabel,
       followingLabel,
+      showHiddenCreatorsLabel,
+      showIgnoredPostsLabel,
       saveButton,
     );
     settingsSection.appendChild(settingsGrid);

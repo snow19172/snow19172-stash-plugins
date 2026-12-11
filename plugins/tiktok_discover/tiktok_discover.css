@@ -65,7 +65,6 @@
 
 .tiktok-refresh-button:disabled,
 .tiktok-save-settings:disabled,
-.tiktok-download-button:disabled,
 .tiktok-following-only-input:disabled {
   opacity: 0.6;
   cursor: wait;
@@ -121,7 +120,7 @@
   resize: vertical;
 }
 
-.tiktok-settings-following {
+.tiktok-settings-checkbox {
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -130,7 +129,7 @@
   font-size: 0.86rem;
 }
 
-.tiktok-settings-following input {
+.tiktok-settings-checkbox input {
   accent-color: #e50b4f;
 }
 
@@ -227,6 +226,18 @@
   background: #22252a;
 }
 
+.tiktok-creator-row.tiktok-creator-hidden,
+.tiktok-card.tiktok-card-ignored {
+  border-color: #8b744b;
+  opacity: 0.7;
+}
+
+.tiktok-creator-actions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 5px;
+}
+
 .tiktok-creator-empty {
   color: #aeb1b8;
   font-size: 0.8rem;
@@ -249,6 +260,23 @@
   background: #e50b4f;
   color: #fff;
   cursor: pointer;
+}
+
+.tiktok-hide-button,
+.tiktok-ignore-button {
+  flex: 0 0 auto;
+  border: 1px solid #565962;
+  border-radius: 6px;
+  padding: 5px 8px;
+  background: #292c32;
+  color: #e3e4e7;
+  cursor: pointer;
+}
+
+.tiktok-hide-button:disabled,
+.tiktok-ignore-button:disabled {
+  opacity: 0.6;
+  cursor: wait;
 }
 
 .tiktok-follow-button.tiktok-following {
@@ -326,19 +354,25 @@
   font-size: 0.82rem;
 }
 
+.tiktok-ignored-label {
+  margin-left: 8px;
+  color: #f0c77b;
+  font-weight: 600;
+}
+
 .tiktok-actions {
-  justify-content: space-between;
+  flex-wrap: wrap;
+  justify-content: flex-start;
   margin-top: 12px;
 }
 
 .tiktok-download-button {
+  display: inline-block;
   border-color: #e50b4f;
   background: #e50b4f;
-}
-
-.tiktok-download-queued {
-  border-color: #41864b;
-  background: #286332;
+  color: #fff;
+  text-align: center;
+  text-decoration: none;
 }
 
 .tiktok-empty {

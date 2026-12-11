@@ -52,8 +52,51 @@
   gap: 8px;
 }
 
+.tiktok-tabs {
+  display: flex;
+  gap: 8px;
+  padding: 12px 24px 0;
+  border-bottom: 1px solid #3b3d42;
+}
+
+.tiktok-tab {
+  border: 0;
+  border-bottom: 3px solid transparent;
+  padding: 9px 14px;
+  background: transparent;
+  color: #b7bac1;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.tiktok-tab-active {
+  border-bottom-color: #e50b4f;
+  color: #fff;
+}
+
+.tiktok-tab-pane {
+  display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.tiktok-tab-pane[hidden] {
+  display: none;
+}
+
+.tiktok-video-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  padding: 12px 24px 0;
+}
+
 .tiktok-refresh-button,
 .tiktok-save-settings,
+.tiktok-save-genders,
 .tiktok-download-button {
   border: 1px solid #565962;
   border-radius: 6px;
@@ -80,6 +123,48 @@
   border: 1px solid #3b3d42;
   border-radius: 7px;
   background: #202227;
+}
+
+.tiktok-gender-filter {
+  flex: 0 0 auto;
+  padding: 12px 24px;
+  border-bottom: 1px solid #3b3d42;
+}
+
+.tiktok-gender-filter h3 {
+  margin: 0 0 8px;
+  font-size: 0.95rem;
+}
+
+.tiktok-gender-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+  gap: 5px 12px;
+  margin-bottom: 10px;
+}
+
+.tiktok-gender-choice {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: #d3d5da;
+  font-size: 0.86rem;
+}
+
+.tiktok-gender-choice input {
+  accent-color: #e50b4f;
+}
+
+.tiktok-save-genders {
+  border-color: #e50b4f;
+  background: #e50b4f;
+  color: #fff;
+  cursor: pointer;
+}
+
+.tiktok-save-genders:disabled {
+  opacity: 0.6;
+  cursor: wait;
 }
 
 .tiktok-settings summary {
@@ -200,6 +285,15 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.tiktok-performer-link {
+  color: #ff638e;
+  text-decoration: none;
+}
+
+.tiktok-performer-link:hover {
+  text-decoration: underline;
 }
 
 .tiktok-performer-count {
@@ -376,6 +470,20 @@
   font-weight: 600;
 }
 
+.tiktok-downloaded-label {
+  margin-left: 8px;
+  color: #a7dca4;
+  font-weight: 600;
+}
+
+.tiktok-card-downloaded {
+  border-color: #567b55;
+}
+
+.tiktok-refresh-notice {
+  color: #f0c77b;
+}
+
 .tiktok-actions {
   flex-wrap: wrap;
   justify-content: flex-start;
@@ -413,6 +521,17 @@
 
   .tiktok-header-controls {
     flex-wrap: wrap;
+  }
+
+  .tiktok-tabs,
+  .tiktok-video-toolbar {
+    padding-right: 14px;
+    padding-left: 14px;
+  }
+
+  .tiktok-gender-filter {
+    padding-right: 14px;
+    padding-left: 14px;
   }
 
   .tiktok-settings {

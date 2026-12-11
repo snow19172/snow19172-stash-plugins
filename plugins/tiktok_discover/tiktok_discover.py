@@ -136,13 +136,22 @@ def read_visibility():
         with open(visibility_file_path(), "r", encoding="utf-8") as file:
             data = json.load(file)
     except FileNotFoundError:
-        return {"hiddenCreators": [], "ignoredPosts": []}
+        return {
+            "hiddenCreators": [],
+            "ignoredPosts": [],
+            "showDownloadedPosts": False,
+        }
     if not isinstance(data, dict):
         raise ValueError(f"{VISIBILITY_FILENAME} has an invalid format")
 
     hidden_values = data.get("hiddenCreators", [])
     ignored_values = data.get("ignoredPosts", [])
-    if not isinstance(hidden_values, list) or not isinstance(ignored_values, list):
+    show_downloaded_posts = data.get("showDownloadedPosts", False)
+    if (
+        not isinstance(hidden_values, list)
+        or not isinstance(ignored_values, list)
+        or not isinstance(show_downloaded_posts, bool)
+    ):
         raise ValueError(f"{VISIBILITY_FILENAME} has an invalid format")
 
     hidden_creators = {
@@ -152,12 +161,17 @@ def read_visibility():
     return {
         "hiddenCreators": sorted(hidden_creators),
         "ignoredPosts": sorted(ignored_posts),
+        "showDownloadedPosts": show_downloaded_posts,
     }
 
 
-def write_visibility(hidden_values, ignored_values):
+def write_visibility(hidden_values, ignored_values, show_downloaded_posts=None):
     if not isinstance(hidden_values, list) or not isinstance(ignored_values, list):
         raise ValueError("Hidden creators and ignored posts must be arrays")
+    if show_downloaded_posts is None:
+        show_downloaded_posts = read_visibility()["showDownloadedPosts"]
+    if not isinstance(show_downloaded_posts, bool):
+        raise ValueError("Show downloaded posts must be a boolean")
 
     hidden_creators = {
         normalize_profile_url(value)[1] for value in hidden_values
@@ -166,6 +180,7 @@ def write_visibility(hidden_values, ignored_values):
     visibility = {
         "hiddenCreators": sorted(hidden_creators),
         "ignoredPosts": sorted(ignored_posts),
+        "showDownloadedPosts": show_downloaded_posts,
     }
     write_plugin_json(visibility_file_path(), visibility)
     return visibility
@@ -509,9 +524,10 @@ def main():
         elif mode == "write_visibility":
             hidden_creators = get_arg(args, "hiddenCreators", [])
             ignored_posts = get_arg(args, "ignoredPosts", [])
+            show_downloaded_posts = get_arg(args, "showDownloadedPosts")
             emit_result({
                 "ok": True,
-                **write_visibility(hidden_creators, ignored_posts),
+                **write_visibility(hidden_creators, ignored_posts, show_downloaded_posts),
             })
         elif mode == "fetch_creator":
             emit_result(fetch_creator(fragment, args))

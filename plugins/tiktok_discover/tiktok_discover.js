@@ -8,6 +8,15 @@
   const DEFAULT_VIDEOS_PER_CREATOR = 10;
   const DEFAULT_RECENT_DAYS = 30;
   const MAX_VIDEOS_PER_CREATOR = 50;
+  const CREATOR_GENDERS = [
+    { value: "FEMALE", label: "Female" },
+    { value: "MALE", label: "Male" },
+    { value: "TRANSGENDER_FEMALE", label: "Transgender Female" },
+    { value: "TRANSGENDER_MALE", label: "Transgender Male" },
+    { value: "INTERSEX", label: "Intersex" },
+    { value: "NON_BINARY", label: "Non-binary" },
+    { value: "UNKNOWN", label: "Unknown / Unspecified" },
+  ];
   const coverCache = new Map();
   let settingsPromise;
   let currentCreators = [];
@@ -15,8 +24,17 @@
   let currentHiddenCreators = new Set();
   let currentIgnoredPosts = new Set();
   let currentVideos = [];
+  let currentFetchedCreators = new Set();
+  let currentVideosLoaded = false;
+  let currentDownloadedPosts = new Set();
+  let downloadedLookupPromise;
+  let downloadedLookupLoaded = false;
+  let currentShowDownloadedPosts = false;
   let currentSettings = {};
   let currentDownloaderSettings = {};
+  let creatorsLoaded = false;
+  let creatorLoadPromise;
+  let videoLoadInProgress = false;
   let followingWriteInProgress = false;
   let visibilityWriteInProgress = false;
 
@@ -117,7 +135,7 @@
 
   function getCreators(settings) {
     return gql(
-      "query{findPerformers(filter:{per_page:-1}){performers{id name urls image_path}}}",
+      "query{findPerformers(filter:{per_page:-1}){performers{id name urls image_path gender}}}",
     ).then(function (data) {
       const performers = (((data.findPerformers || {}).performers) || []);
       const creators = [];
@@ -134,6 +152,7 @@
             image: performer.image_path || "",
             handle: profile.handle,
             url: profile.url,
+            gender: performer.gender || "UNKNOWN",
           };
           byUrl[creator.url] = creator;
           creators.push(creator);
@@ -144,6 +163,7 @@
         if (byUrl[creator.url]) return;
         creator.handle = tiktokProfile(creator.url).handle;
         creator.image = "";
+        creator.gender = "UNKNOWN";
         byUrl[creator.url] = creator;
         creators.push(creator);
       });
@@ -154,11 +174,17 @@
   function renderCreators(panel) {
     const list = panel.querySelector(".tiktok-creator-list");
     list.replaceChildren();
-    if (!currentCreators.length) {
-      list.appendChild(element("div", "tiktok-creator-empty", "No TikTok creator URLs found."));
+    if (!creatorsMatchingGender(currentSettings).length) {
+      list.appendChild(element(
+        "div",
+        "tiktok-creator-empty",
+        currentCreators.length
+          ? "No creators match the selected genders."
+          : "No TikTok creator URLs found.",
+      ));
       return;
     }
-    const creatorsToShow = currentCreators.filter(function (creator) {
+    const creatorsToShow = creatorsMatchingGender(currentSettings).filter(function (creator) {
       return showHiddenCreators(currentSettings) ||
         !currentHiddenCreators.has(creatorKey(creator.url));
     });
@@ -200,7 +226,13 @@
       } else {
         heading.appendChild(makePerformerAvatarFallback(group.name));
       }
-      const title = element("strong", "tiktok-performer-name", group.name);
+      const title = group.id
+        ? element("a", "tiktok-performer-name tiktok-performer-link", group.name)
+        : element("strong", "tiktok-performer-name", group.name);
+      if (group.id) {
+        title.href = "/performers/" + encodeURIComponent(group.id);
+        title.title = "Open performer in Stash";
+      }
       const count = element(
         "span",
         "tiktok-performer-count",
@@ -246,8 +278,10 @@
               throw new Error("TikTok follow list could not be saved");
             }
             currentFollowing = new Set(result.following.map(creatorKey));
+            updateVideoCacheState(false);
             renderCreators(panel);
-            if (isFollowingOnly(currentSettings)) refresh(panel);
+            renderVideos(panel);
+            showStatus("Follow list updated. Use Refresh in Videos to fetch changed creator feeds.", false);
           }).catch(function (error) {
             showStatus(error.message || "Could not save TikTok follows", true);
           }).finally(function () {
@@ -318,12 +352,14 @@
 
   function readVisibility() {
     return runPluginOperation(PLUGIN_ID, { mode: "read_visibility" }).then(function (result) {
-      if (!Array.isArray(result.hiddenCreators) || !Array.isArray(result.ignoredPosts)) {
+      if (!Array.isArray(result.hiddenCreators) || !Array.isArray(result.ignoredPosts) ||
+          typeof result.showDownloadedPosts !== "boolean") {
         throw new Error("TikTok hidden-item list has an invalid format");
       }
       return {
         hiddenCreators: new Set(result.hiddenCreators.map(creatorKey)),
         ignoredPosts: new Set(result.ignoredPosts.map(postKey)),
+        showDownloadedPosts: result.showDownloadedPosts,
       };
     });
   }
@@ -355,17 +391,149 @@
     return isSettingEnabled(settings.showIgnoredPosts);
   }
 
-  function saveVisibilityLists(hiddenCreators, ignoredPosts) {
+  function selectedCreatorGenders(settings) {
+    const raw = settings.creatorGenders;
+    const values = Array.isArray(raw)
+      ? raw
+      : String(raw || "ALL").split(",");
+    const valid = new Set(values.map(function (value) {
+      return String(value).trim().toUpperCase();
+    }).filter(function (value) {
+      return value === "ALL" || CREATOR_GENDERS.some(function (gender) {
+        return gender.value === value;
+      });
+    }));
+    return valid.size ? valid : new Set(["ALL"]);
+  }
+
+  function creatorsMatchingGender(settings) {
+    const genders = selectedCreatorGenders(settings);
+    return currentCreators.filter(function (creator) {
+      return genders.has("ALL") || genders.has(creator.gender || "UNKNOWN");
+    });
+  }
+
+  function creatorsEligibleForFeed(settings) {
+    return creatorsMatchingGender(settings).filter(function (creator) {
+      return (showHiddenCreators(settings) ||
+        !currentHiddenCreators.has(creatorKey(creator.url))) &&
+        (!isFollowingOnly(settings) ||
+          currentFollowing.has(creatorKey(creator.url)));
+    });
+  }
+
+  function updateVideoCacheState(forceReload) {
+    if (forceReload) {
+      currentVideosLoaded = false;
+      return;
+    }
+    currentVideosLoaded = creatorsEligibleForFeed(currentSettings).every(function (creator) {
+      return currentFetchedCreators.has(creatorKey(creator.url));
+    });
+  }
+
+  function videoMatchesScene(video, scene) {
+    const id = String(video.id || "");
+    const idIsNumeric = /^\d+$/.test(id);
+    const idPattern = idIsNumeric
+      ? new RegExp("(^|\\D)" + id + "(\\D|$)")
+      : null;
+    if (idPattern && [scene.title, scene.details].some(function (value) {
+      return typeof value === "string" && idPattern.test(value);
+    })) {
+      return true;
+    }
+    const urls = Array.isArray(scene.urls)
+      ? scene.urls
+      : (scene.url ? [scene.url] : []);
+    return urls.some(function (value) {
+      if (typeof value !== "string") return false;
+      try {
+        const pathSegments = new URL(value).pathname.split("/").filter(Boolean);
+        return (idIsNumeric && pathSegments[pathSegments.length - 1] === id) ||
+          postKey(value) === postKey(video.url);
+      } catch (error) {
+        return false;
+      }
+    });
+  }
+
+  function findDownloadedPostsForBatch(videos) {
+    const criteria = [];
+    videos.forEach(function (video) {
+      const id = String(video.id || "");
+      if (/^\d+$/.test(id)) {
+        criteria.push({ url: { value: id, modifier: "INCLUDES" } });
+        criteria.push({ title: { value: id, modifier: "INCLUDES" } });
+        criteria.push({ details: { value: id, modifier: "INCLUDES" } });
+      }
+      if (video.url) {
+        criteria.push({ url: { value: video.url, modifier: "EQUALS" } });
+      }
+    });
+    if (!criteria.length) return Promise.resolve([]);
+    return gql(
+      "query($scene_filter:SceneFilterType,$filter:FindFilterType){" +
+      "findScenes(scene_filter:$scene_filter,filter:$filter){scenes{id urls title details}}}",
+      {
+        scene_filter: { OR: criteria },
+        filter: { per_page: -1 },
+      },
+    ).then(function (data) {
+      return (data.findScenes || {}).scenes || [];
+    });
+  }
+
+  function updateDownloadedPostLookup(videos) {
+    if (currentShowDownloadedPosts) return Promise.resolve();
+    if (downloadedLookupPromise) return downloadedLookupPromise;
+    if (!videos.length) {
+      currentDownloadedPosts = new Set();
+      downloadedLookupLoaded = true;
+      return Promise.resolve();
+    }
+    const batches = [];
+    for (let index = 0; index < videos.length; index += 75) {
+      batches.push(videos.slice(index, index + 75));
+    }
+    const downloaded = new Set();
+    downloadedLookupPromise = runWithConcurrency(batches, 3, function (batch) {
+      return findDownloadedPostsForBatch(batch).then(function (scenes) {
+        batch.forEach(function (video) {
+          if (scenes.some(function (scene) { return videoMatchesScene(video, scene); })) {
+            downloaded.add(postKey(video.url));
+          }
+        });
+      });
+    }).then(function () {
+      currentDownloadedPosts = downloaded;
+      downloadedLookupLoaded = true;
+    }).finally(function () {
+      downloadedLookupPromise = null;
+    });
+    return downloadedLookupPromise;
+  }
+
+  function saveVisibilityLists(
+    hiddenCreators,
+    ignoredPosts,
+    showDownloadedPosts,
+  ) {
     return runPluginOperation(PLUGIN_ID, {
       mode: "write_visibility",
       hiddenCreators: Array.from(hiddenCreators),
       ignoredPosts: Array.from(ignoredPosts),
+      showDownloadedPosts: showDownloadedPosts === undefined
+        ? currentShowDownloadedPosts
+        : showDownloadedPosts,
     }).then(function (result) {
-      if (!Array.isArray(result.hiddenCreators) || !Array.isArray(result.ignoredPosts)) {
+      if (!Array.isArray(result.hiddenCreators) || !Array.isArray(result.ignoredPosts) ||
+          typeof result.showDownloadedPosts !== "boolean") {
         throw new Error("TikTok hidden-item list could not be saved");
       }
       currentHiddenCreators = new Set(result.hiddenCreators.map(creatorKey));
       currentIgnoredPosts = new Set(result.ignoredPosts.map(postKey));
+      currentShowDownloadedPosts = result.showDownloadedPosts;
     });
   }
 
@@ -378,8 +546,10 @@
     else hiddenCreators.add(key);
 
     saveVisibilityLists(hiddenCreators, currentIgnoredPosts).then(function () {
+      updateVideoCacheState(false);
       renderCreators(panel);
-      refresh(panel);
+      renderVideos(panel);
+      showStatus("Creator visibility updated. Use Refresh in Videos to fetch changed creator feeds.", false);
     }).catch(function (error) {
       showStatus(error.message || "Could not update hidden TikTok creators", true);
     }).finally(function () {
@@ -401,8 +571,37 @@
     }).finally(function () {
       visibilityWriteInProgress = false;
       renderCreators(panel);
-      renderVideos(panel, currentVideos, currentSettings, currentDownloaderSettings);
+      renderVideos(panel);
     });
+  }
+
+  function toggleShowDownloadedPosts(panel, checkbox) {
+    if (visibilityWriteInProgress || videoLoadInProgress) return;
+    visibilityWriteInProgress = true;
+    checkbox.disabled = true;
+    const showDownloadedPosts = checkbox.checked;
+    saveVisibilityLists(currentHiddenCreators, currentIgnoredPosts, showDownloadedPosts)
+      .then(function () {
+        if (!showDownloadedPosts) {
+          return updateDownloadedPostLookup(currentVideos).catch(function (error) {
+            currentDownloadedPosts = new Set();
+            downloadedLookupLoaded = true;
+            showStatus(
+              "Preference saved, but Stash duplicate detection failed; downloaded posts may be shown. " +
+              (error.message || ""),
+              true,
+            );
+          });
+        }
+      }).then(function () {
+        renderVideos(panel);
+      }).catch(function (error) {
+        checkbox.checked = currentShowDownloadedPosts;
+        showStatus(error.message || "Could not save the downloaded-post setting", true);
+      }).finally(function () {
+        visibilityWriteInProgress = false;
+        checkbox.disabled = false;
+      });
   }
 
   function updatePluginSettings(updatedSettings) {
@@ -445,6 +644,12 @@
     page.querySelector(".tiktok-following-only-input").checked = isFollowingOnly(settings);
     page.querySelector(".tiktok-show-hidden-creators-input").checked = showHiddenCreators(settings);
     page.querySelector(".tiktok-show-ignored-posts-input").checked = showIgnoredPosts(settings);
+    const genders = selectedCreatorGenders(settings);
+    page.querySelectorAll(".tiktok-gender-input").forEach(function (input) {
+      input.checked = input.value === "ALL"
+        ? genders.has("ALL")
+        : !genders.has("ALL") && genders.has(input.value);
+    });
   }
 
   function savePageSettings(page) {
@@ -482,14 +687,59 @@
       showHiddenCreators: showHiddenCreatorsValue,
       showIgnoredPosts: showIgnoredPostsValue,
     };
+    const creatorUrlsChanged = (currentSettings.creatorUrls || "") !== creatorUrls;
+    const videosPerCreatorChanged =
+      Number(currentSettings.videosPerCreator) !== videosPerCreator;
     updatePluginSettings(settings).then(function () {
       currentSettings = Object.assign({}, currentSettings, settings);
-      refresh(page);
-      showStatus("Settings saved", false);
+      populateSettings(page, currentSettings);
+      const creatorsPromise = creatorUrlsChanged
+        ? getCreators(currentSettings).then(function (creators) {
+          currentCreators = creators;
+          creatorsLoaded = true;
+        })
+        : Promise.resolve();
+      return creatorsPromise.then(function () {
+        updateVideoCacheState(videosPerCreatorChanged);
+        renderCreators(page);
+        renderVideos(page);
+        showStatus(
+          "Settings saved. Creator changes will load when you open Videos; use Refresh Videos to update feeds.",
+          false,
+        );
+      });
+    }).then(function () {
       saveButton.textContent = "Saved";
     }).catch(function (error) {
       showStatus(error.message || "Could not save TikTok Discover settings", true);
       saveButton.textContent = "Save Settings";
+    }).finally(function () {
+      saveButton.disabled = false;
+    });
+  }
+
+  function saveCreatorGenders(panel, choices, saveButton) {
+    const values = Array.from(choices.querySelectorAll(".tiktok-gender-input:checked"))
+      .map(function (input) { return input.value; });
+    const setting = values.includes("ALL") || !values.length
+      ? "ALL"
+      : values.sort().join(",");
+    saveButton.disabled = true;
+    saveButton.textContent = "Saving…";
+    updatePluginSettings({ creatorGenders: setting }).then(function () {
+      currentSettings = Object.assign({}, currentSettings, { creatorGenders: setting });
+      populateSettings(panel, currentSettings);
+      updateVideoCacheState(false);
+      renderCreators(panel);
+      renderVideos(panel);
+      showStatus(
+        "Gender filter saved. Open Videos to load any newly selected creators.",
+        false,
+      );
+      saveButton.textContent = "Saved";
+    }).catch(function (error) {
+      showStatus(error.message || "Could not save the creator gender filter", true);
+      saveButton.textContent = "Save Gender Filter";
     }).finally(function () {
       saveButton.disabled = false;
     });
@@ -559,7 +809,9 @@
   function makeCard(panel, video, downloaderSettings) {
     const card = element("article", "tiktok-card");
     const ignored = currentIgnoredPosts.has(postKey(video.url));
+    const alreadyDownloaded = currentDownloadedPosts.has(postKey(video.url));
     card.classList.toggle("tiktok-card-ignored", ignored);
+    card.classList.toggle("tiktok-card-downloaded", alreadyDownloaded);
     const mediaLabel = video.mediaType === "photo" ? "Photo" : "Video";
     const thumbnailLink = element("a", "tiktok-thumbnail-link");
     thumbnailLink.href = video.url;
@@ -598,6 +850,9 @@
     const details = [formatDate(video.timestamp), formatViews(video.viewCount)].filter(Boolean).join(" · ");
     const metadata = element("div", "tiktok-metadata", details);
     if (ignored) metadata.appendChild(element("span", "tiktok-ignored-label", "Ignored"));
+    if (alreadyDownloaded) {
+      metadata.appendChild(element("span", "tiktok-downloaded-label", "Already in Stash"));
+    }
     const actions = element("div", "tiktok-actions");
     const openLink = element("a", "tiktok-open-link", "Open TikTok");
     openLink.href = video.url;
@@ -630,13 +885,50 @@
     return card;
   }
 
-  function renderVideos(panel, videos, settings, downloaderSettings) {
+  function renderVideos(panel) {
     const grid = panel.querySelector(".tiktok-grid");
     grid.replaceChildren();
-    currentVideos = videos.slice();
-    currentSettings = settings;
-    currentDownloaderSettings = downloaderSettings;
-    const configuredDays = settings.recentDays;
+    const showDownloadedInput = panel.querySelector(".tiktok-show-downloaded-input");
+    if (showDownloadedInput) {
+      showDownloadedInput.checked = currentShowDownloadedPosts;
+      showDownloadedInput.disabled = visibilityWriteInProgress || videoLoadInProgress;
+    }
+    const refreshButton = panel.querySelector(".tiktok-refresh-button");
+    if (refreshButton) refreshButton.disabled = visibilityWriteInProgress || videoLoadInProgress;
+    if (!creatorsLoaded) {
+      grid.appendChild(element("div", "tiktok-empty", "Loading creator list…"));
+      return;
+    }
+    if (!currentVideosLoaded && !currentVideos.length) {
+      grid.appendChild(element("div", "tiktok-empty", "Open Videos to load recent posts."));
+      return;
+    }
+    const selectedCreators = creatorsEligibleForFeed(currentSettings);
+    if (!selectedCreators.length) {
+      grid.appendChild(element("div", "tiktok-empty", "No creators match the current gender, follow, and visibility filters."));
+      return;
+    }
+    const selectedCreatorKeys = new Set(selectedCreators.map(function (creator) {
+      return creatorKey(creator.url);
+    }));
+    const missingCreators = selectedCreators.filter(function (creator) {
+      return !currentFetchedCreators.has(creatorKey(creator.url));
+    });
+    if (missingCreators.length) {
+      grid.appendChild(element(
+        "div",
+        "tiktok-empty tiktok-refresh-notice",
+        "Some selected creators are not loaded. Click Refresh Videos to fetch their posts.",
+      ));
+    }
+    if (!currentShowDownloadedPosts && currentVideos.length && !downloadedLookupLoaded) {
+      grid.replaceChildren(element("div", "tiktok-empty", "Checking Stash for previously downloaded posts…"));
+      return;
+    }
+    const videos = currentVideos.filter(function (video) {
+      return selectedCreatorKeys.has(creatorKey(video.profileUrl));
+    });
+    const configuredDays = currentSettings.recentDays;
     const recentDays = configuredDays === undefined || configuredDays === null || configuredDays === ""
       ? DEFAULT_RECENT_DAYS
       : Math.max(0, Number(configuredDays) || 0);
@@ -645,18 +937,21 @@
       return !cutoff || !video.timestamp || video.timestamp * 1000 >= cutoff;
     });
     const visible = recent.filter(function (video) {
-      return showIgnoredPosts(settings) || !currentIgnoredPosts.has(postKey(video.url));
+      return (showIgnoredPosts(currentSettings) ||
+        !currentIgnoredPosts.has(postKey(video.url))) &&
+        (currentShowDownloadedPosts ||
+          !currentDownloadedPosts.has(postKey(video.url)));
     });
     if (!visible.length) {
-      const message = recent.length
-        ? "All recent posts are ignored. Enable Show Ignored Videos/Photos in TikTok Discover Settings to restore them."
-        : "No recent TikToks found for these creators.";
+      const message = !currentVideos.length
+        ? "No posts are loaded yet. Click Refresh Videos to fetch the selected creators."
+        : "No posts match the current filters. Check ignored/downloaded visibility settings or Refresh Videos.";
       grid.appendChild(element("div", "tiktok-empty", message));
       return;
     }
     visible.sort(function (a, b) { return (b.timestamp || 0) - (a.timestamp || 0); });
     visible.forEach(function (video) {
-      grid.appendChild(makeCard(panel, video, downloaderSettings));
+      grid.appendChild(makeCard(panel, video, currentDownloaderSettings));
     });
   }
 
@@ -673,65 +968,144 @@
     return Promise.all(workers);
   }
 
-  function refresh(panel) {
+  function loadCreatorData(panel, force) {
+    if (creatorLoadPromise) return creatorLoadPromise;
+    if (creatorsLoaded && !force) return Promise.resolve();
+    if (force) settingsPromise = null;
+    creatorsLoaded = false;
+    const list = panel.querySelector(".tiktok-creator-list");
+    if (list) list.replaceChildren(element("div", "tiktok-creator-empty", "Loading creators from Stash…"));
+    creatorLoadPromise = getSettings().then(function (plugins) {
+      currentSettings = plugins[PLUGIN_ID] || {};
+      currentDownloaderSettings = plugins[DOWNLOADER_ID] || {};
+      populateSettings(panel, currentSettings);
+      return Promise.all([
+        getCreators(currentSettings),
+        readFollowing(),
+        readVisibility(),
+      ]);
+    }).then(function (results) {
+      currentCreators = results[0];
+      currentFollowing = results[1];
+      currentHiddenCreators = results[2].hiddenCreators;
+      currentIgnoredPosts = results[2].ignoredPosts;
+      currentShowDownloadedPosts = results[2].showDownloadedPosts;
+      creatorsLoaded = true;
+      updateVideoCacheState(false);
+      renderCreators(panel);
+      renderVideos(panel);
+      showStatus("", false);
+    }).catch(function (error) {
+      console.error("[TikTok Discover]", error);
+      showStatus(error.message || "Could not load TikTok creators", true);
+      if (list) {
+        list.replaceChildren(element("div", "tiktok-creator-empty", "Unable to load creators."));
+      }
+      throw error;
+    }).finally(function () {
+      creatorLoadPromise = null;
+    });
+    return creatorLoadPromise;
+  }
+
+  function setActiveTab(panel, tabName) {
+    const creatorsPane = panel.querySelector("#tiktok-creators-pane");
+    const videosPane = panel.querySelector("#tiktok-videos-pane");
+    const creatorsTab = panel.querySelector('[aria-controls="tiktok-creators-pane"]');
+    const videosTab = panel.querySelector('[aria-controls="tiktok-videos-pane"]');
+    const showCreators = tabName === "creators";
+    creatorsPane.hidden = !showCreators;
+    videosPane.hidden = showCreators;
+    creatorsTab.classList.toggle("tiktok-tab-active", showCreators);
+    creatorsTab.setAttribute("aria-selected", showCreators ? "true" : "false");
+    videosTab.classList.toggle("tiktok-tab-active", !showCreators);
+    videosTab.setAttribute("aria-selected", showCreators ? "false" : "true");
+    if (!showCreators) {
+      loadCreatorData(panel, false).then(function () {
+        if (!currentVideosLoaded && !videoLoadInProgress) refreshVideos(panel);
+        else renderVideos(panel);
+      }).catch(function (error) {
+        console.error("[TikTok Discover] Could not open the Videos tab", error);
+        showStatus(error.message || "Could not load creator data", true);
+      });
+    }
+  }
+
+  function refreshVideos(panel) {
+    if (videoLoadInProgress || visibilityWriteInProgress) return Promise.resolve();
+    videoLoadInProgress = true;
     const grid = panel.querySelector(".tiktok-grid");
     const refreshButton = panel.querySelector(".tiktok-refresh-button");
     refreshButton.disabled = true;
-    grid.replaceChildren(element("div", "tiktok-empty", "Finding TikTok creators in Stash…"));
     showStatus("", false);
+    grid.replaceChildren(element("div", "tiktok-empty", "Loading recent posts…"));
 
-    getSettings().then(function (plugins) {
-      const settings = plugins[PLUGIN_ID] || {};
-      const downloaderSettings = plugins[DOWNLOADER_ID] || {};
-      currentSettings = settings;
-      currentDownloaderSettings = downloaderSettings;
-      populateSettings(panel, settings);
-      return Promise.all([getCreators(settings), readFollowing(), readVisibility()]).then(function (results) {
-        const creators = results[0];
-        currentCreators = creators;
-        currentFollowing = results[1];
-        currentHiddenCreators = results[2].hiddenCreators;
-        currentIgnoredPosts = results[2].ignoredPosts;
-        renderCreators(panel);
-        if (!creators.length) {
-          grid.replaceChildren(element("div", "tiktok-empty", "No TikTok creator URLs found. Add a TikTok URL to a Stash performer, or use the plugin’s Additional TikTok Creator URLs setting."));
-          return;
-        }
-        const creatorsToFetch = creators.filter(function (creator) {
-          return showHiddenCreators(settings) ||
-            !currentHiddenCreators.has(creatorKey(creator.url));
+    return loadCreatorData(panel, false).then(function () {
+      const creators = creatorsEligibleForFeed(currentSettings);
+      if (!creators.length) {
+        currentVideos = [];
+        currentFetchedCreators = new Set();
+        currentVideosLoaded = true;
+        downloadedLookupLoaded = true;
+        currentDownloadedPosts = new Set();
+        renderVideos(panel);
+        return;
+      }
+
+      const limit = Math.max(
+        1,
+        Math.min(MAX_VIDEOS_PER_CREATOR, Number(currentSettings.videosPerCreator) || DEFAULT_VIDEOS_PER_CREATOR),
+      );
+      const fetchedVideos = [];
+      const fetchedCreators = new Set();
+      let failures = 0;
+      let completed = 0;
+      grid.replaceChildren(element(
+        "div",
+        "tiktok-empty",
+        "Loading recent posts from " + creators.length + " creators…",
+      ));
+      return runWithConcurrency(creators, 3, function (creator) {
+        return fetchCreatorVideos(creator, limit).then(function (videos) {
+          fetchedVideos.push.apply(fetchedVideos, videos);
+          fetchedCreators.add(creatorKey(creator.url));
+        }).catch(function (error) {
+          failures += 1;
+          console.error("[TikTok Discover] Could not fetch " + creator.name, error);
+        }).finally(function () {
+          completed += 1;
+          grid.replaceChildren(element(
+            "div",
+            "tiktok-empty",
+            "Loaded " + completed + " of " + creators.length + " creators…",
+          ));
         });
-        if (!creatorsToFetch.length) {
-          grid.replaceChildren(element("div", "tiktok-empty", "All creators are hidden. Enable Show Hidden Creators in TikTok Discover Settings to restore them."));
-          return;
-        }
-        const onlyFollowing = isFollowingOnly(settings);
-        const selectedCreators = onlyFollowing
-          ? creatorsToFetch.filter(function (creator) { return currentFollowing.has(creatorKey(creator.url)); })
-          : creatorsToFetch;
-        if (!selectedCreators.length) {
-          grid.replaceChildren(element("div", "tiktok-empty", "No creators are followed yet. Use Follow above, or disable Show Following Only in the plugin settings."));
-          return;
-        }
-        const limit = Math.max(1, Math.min(50, Number(settings.videosPerCreator) || DEFAULT_VIDEOS_PER_CREATOR));
-        const allVideos = [];
-        let failures = 0;
-        let completed = 0;
-        grid.replaceChildren(element("div", "tiktok-empty", "Loading recent posts from " + selectedCreators.length + " creators…"));
-        return runWithConcurrency(selectedCreators, 3, function (creator) {
-          return fetchCreatorVideos(creator, limit).then(function (videos) {
-            allVideos.push.apply(allVideos, videos);
-          }).catch(function (error) {
-            failures += 1;
-            console.error("[TikTok Discover] Could not fetch " + creator.name, error);
-          }).finally(function () {
-            completed += 1;
-            grid.replaceChildren(element("div", "tiktok-empty", "Loaded " + completed + " of " + selectedCreators.length + " creators…"));
+      }).then(function () {
+        currentVideos = fetchedVideos;
+        currentFetchedCreators = fetchedCreators;
+        currentVideosLoaded = fetchedCreators.size === creators.length;
+        currentDownloadedPosts = new Set();
+        downloadedLookupLoaded = false;
+        let duplicateCheckError = "";
+        const duplicateCheck = currentShowDownloadedPosts
+          ? Promise.resolve()
+          : updateDownloadedPostLookup(currentVideos).catch(function (error) {
+            currentDownloadedPosts = new Set();
+            downloadedLookupLoaded = true;
+            duplicateCheckError = error.message || "Stash query failed";
           });
-        }).then(function () {
-          renderVideos(panel, allVideos, settings, downloaderSettings);
-          if (failures) {
-            showStatus(failures + " creator feed(s) could not be loaded. Check the Stash plugin log for details.", true);
+        return duplicateCheck.then(function () {
+          renderVideos(panel);
+          const warnings = [];
+          if (failures) warnings.push(failures + " creator feed(s) could not be loaded.");
+          if (duplicateCheckError) {
+            warnings.push(
+              "Could not check Stash for previously downloaded posts; duplicates may be shown: " +
+              duplicateCheckError,
+            );
+          }
+          if (warnings.length) {
+            showStatus(warnings.join(" "), true);
           }
         });
       });
@@ -741,6 +1115,7 @@
       grid.replaceChildren(element("div", "tiktok-empty", "Unable to load TikTok feeds."));
     }).finally(function () {
       refreshButton.disabled = false;
+      videoLoadInProgress = false;
     });
   }
 
@@ -753,14 +1128,60 @@
     const heading = element("div", "tiktok-heading");
     heading.append(
       element("h2", "", "TikTok Discover"),
-      element("p", "", "Performer TikTok URLs are listed independently of Stash favorites."),
+      element("p", "", "Browse and manage creators separately from recent posts."),
     );
-    const controls = element("div", "tiktok-header-controls");
-    const refreshButton = element("button", "tiktok-refresh-button", "Refresh");
-    refreshButton.type = "button";
-    refreshButton.addEventListener("click", function () { refresh(panel); });
-    controls.append(refreshButton);
-    header.append(heading, controls);
+    header.appendChild(heading);
+
+    const tabs = element("div", "tiktok-tabs");
+    tabs.setAttribute("role", "tablist");
+    const creatorsTab = element("button", "tiktok-tab tiktok-tab-active", "Creators");
+    creatorsTab.type = "button";
+    creatorsTab.setAttribute("role", "tab");
+    creatorsTab.setAttribute("aria-selected", "true");
+    creatorsTab.setAttribute("aria-controls", "tiktok-creators-pane");
+    const videosTab = element("button", "tiktok-tab", "Videos");
+    videosTab.type = "button";
+    videosTab.setAttribute("role", "tab");
+    videosTab.setAttribute("aria-selected", "false");
+    videosTab.setAttribute("aria-controls", "tiktok-videos-pane");
+
+    const status = element("div", "tiktok-status");
+    status.hidden = true;
+
+    const creatorsPane = element("section", "tiktok-tab-pane");
+    creatorsPane.id = "tiktok-creators-pane";
+    creatorsPane.setAttribute("role", "tabpanel");
+    creatorsPane.setAttribute("aria-label", "TikTok creators");
+    const genderFilter = element("section", "tiktok-gender-filter");
+    genderFilter.appendChild(element("h3", "", "Creator genders"));
+    const genderChoices = element("div", "tiktok-gender-options");
+    const genderOptions = [{ value: "ALL", label: "All genders" }].concat(CREATOR_GENDERS);
+    genderOptions.forEach(function (gender) {
+      const label = element("label", "tiktok-gender-choice");
+      const input = element("input", "tiktok-gender-input");
+      input.type = "checkbox";
+      input.value = gender.value;
+      input.addEventListener("change", function () {
+        const allInput = genderChoices.querySelector('[value="ALL"]');
+        if (input.value === "ALL" && input.checked) {
+          genderChoices.querySelectorAll(".tiktok-gender-input").forEach(function (item) {
+            if (item !== input) item.checked = false;
+          });
+        } else if (input.value !== "ALL" && input.checked) {
+          allInput.checked = false;
+        } else if (!genderChoices.querySelector(".tiktok-gender-input:checked")) {
+          allInput.checked = true;
+        }
+      });
+      label.append(input, element("span", "", gender.label));
+      genderChoices.appendChild(label);
+    });
+    const saveGendersButton = element("button", "tiktok-save-genders", "Save Gender Filter");
+    saveGendersButton.type = "button";
+    saveGendersButton.addEventListener("click", function () {
+      saveCreatorGenders(panel, genderChoices, saveGendersButton);
+    });
+    genderFilter.append(genderChoices, saveGendersButton);
 
     const settingsSection = element("details", "tiktok-settings");
     settingsSection.appendChild(element("summary", "", "TikTok Discover Settings"));
@@ -793,10 +1214,7 @@
     const followingLabel = element("label", "tiktok-settings-checkbox");
     const followingInput = element("input", "tiktok-following-only-input");
     followingInput.type = "checkbox";
-    followingLabel.append(
-      followingInput,
-      element("span", "", "Show Following Only"),
-    );
+    followingLabel.append(followingInput, element("span", "", "Show Following Only"));
 
     const showHiddenCreatorsLabel = element("label", "tiktok-settings-checkbox");
     const showHiddenCreatorsInput = element("input", "tiktok-show-hidden-creators-input");
@@ -828,15 +1246,46 @@
     );
     settingsSection.appendChild(settingsGrid);
 
-    const status = element("div", "tiktok-status");
-    status.hidden = true;
     const creatorSection = element("section", "tiktok-creator-section");
     creatorSection.append(
       element("h3", "", "Creators — follow independently of Stash favorites"),
       element("div", "tiktok-creator-list"),
     );
+    creatorsPane.append(genderFilter, settingsSection, creatorSection);
+
+    const videosPane = element("section", "tiktok-tab-pane");
+    videosPane.id = "tiktok-videos-pane";
+    videosPane.hidden = true;
+    videosPane.setAttribute("role", "tabpanel");
+    videosPane.setAttribute("aria-label", "Recent TikTok videos and photos");
+    const videoToolbar = element("div", "tiktok-video-toolbar");
+    const refreshButton = element("button", "tiktok-refresh-button", "Refresh Videos");
+    refreshButton.type = "button";
+    refreshButton.addEventListener("click", function () {
+      refreshVideos(panel);
+    });
+    const showDownloadedLabel = element("label", "tiktok-settings-checkbox");
+    const showDownloadedInput = element("input", "tiktok-show-downloaded-input");
+    showDownloadedInput.type = "checkbox";
+    showDownloadedInput.addEventListener("change", function () {
+      toggleShowDownloadedPosts(panel, showDownloadedInput);
+    });
+    showDownloadedLabel.append(
+      showDownloadedInput,
+      element("span", "", "Show Already Downloaded Posts"),
+    );
+    videoToolbar.append(refreshButton, showDownloadedLabel);
     const grid = element("div", "tiktok-grid");
-    panel.append(header, settingsSection, status, creatorSection, grid);
+    videosPane.append(videoToolbar, grid);
+
+    tabs.append(creatorsTab, videosTab);
+    panel.append(header, tabs, status, creatorsPane, videosPane);
+    creatorsTab.addEventListener("click", function () {
+      setActiveTab(panel, "creators");
+    });
+    videosTab.addEventListener("click", function () {
+      setActiveTab(panel, "videos");
+    });
     return panel;
   }
 
@@ -846,7 +1295,12 @@
     React.useEffect(function () {
       const page = createPage();
       hostRef.current.appendChild(page);
-      refresh(page);
+      loadCreatorData(page, true).then(function () {
+        renderCreators(page);
+        renderVideos(page);
+      }).catch(function (error) {
+        console.error("[TikTok Discover] Initial creator load failed", error);
+      });
       return function () {
         page.remove();
       };

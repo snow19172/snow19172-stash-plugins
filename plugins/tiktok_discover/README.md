@@ -3,8 +3,10 @@
 TikTok Discover adds a page to Stash's main navigation with recent posts from
 creators in your Stash library. It pulls TikTok profile URLs from Stash performers,
 regardless of Stash favorites, and supports additional creator URLs in the plugin
-settings. Its creator list is grouped by performer and shows each performer's
-small Stash image.
+settings. Its **Creators** and **Videos** tabs load independently, so changing
+creator follows, visibility, or filters does not automatically refetch post feeds.
+The creator list is grouped by performer and shows each performer's small Stash
+image; performer names link to their Stash pages.
 
 ## Requirements
 
@@ -31,15 +33,21 @@ small Stash image.
 4. Add a public TikTok profile URL to the URL field of each Stash performer you
    want to follow. These creators are discovered automatically, regardless of
    their Stash favorite status.
-5. Open **TikTok Discover Settings** on the TikTok page to edit all plugin
+5. Open the **Creators** tab. Select the creator genders to include and save
+   the filter. **All genders** is the default; creators without a gender can be
+   included by selecting **Unknown / Unspecified**.
+6. Open **TikTok Discover Settings** on the Creators tab to edit the remaining
    settings. Add more profile URLs under **Additional TikTok Creator URLs**;
    enter one URL per line, optionally with a display name as `Name | URL`.
-6. Open **TikTok** from Stash's main navigation and refresh the page to load
-   recent posts.
+7. Open the **Videos** tab to fetch posts for the selected creators. Returning
+   to this tab uses the cached results; click **Refresh Videos** when you want
+   to fetch updated feeds.
 
-Use **Save Settings** to apply the in-page values for Additional TikTok Creator
-URLs, **Recent Window (days)**, **Show Following Only**, and **Videos Per
-Creator**, **Show Hidden Creators**, and **Show Ignored Videos/Photos**. The
+Use **Save Gender Filter** on the Creators tab to persist the selected performer
+genders in the Stash plugin settings. Use **Save Settings** for Additional
+TikTok Creator URLs, **Recent Window (days)**, **Show Following Only**,
+**Videos Per Creator**, **Show Hidden Creators**, and **Show Ignored
+Videos/Photos**. The
 recent window controls which fetched posts are displayed; set it to `0` to show
 all fetched posts. Videos Per Creator accepts values from 1 to 50. Follows are
 saved in `following.json` and creator/post visibility choices in
@@ -53,6 +61,11 @@ and their posts from the feed. Enable **Show Hidden Creators** to list hidden
 creators with a **Restore** action. Use **Ignore** on a video or photo card to
 hide that post; enable **Show Ignored Videos/Photos** to display ignored cards
 with a **Restore** action.
+
+The Videos tab checks Stash scene URLs and metadata for each post's TikTok URL
+or ID, and hides matching posts by default. Turn on **Show Already Downloaded
+Posts** to include them. This preference is stored locally in
+`visibility.json`.
 
 Use **Send to Downloader** on a post to add the original TikTok post URL to the
 fork's cross-tab queue and open its default `/downloader` route in a new tab.

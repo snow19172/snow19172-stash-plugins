@@ -8,6 +8,10 @@ settings:
     displayName: Additional TikTok Creator URLs
     description: Optional TikTok profile URLs, one per line. These are added to performers whose Stash URL field contains a TikTok profile.
     type: STRING
+  creatorGenders:
+    displayName: Creator Genders
+    description: Comma-separated Stash performer genders selected on the TikTok Discover Creators tab. Use ALL to include every gender.
+    type: STRING
   videosPerCreator:
     displayName: Videos Per Creator
     description: Maximum recent posts fetched for each creator.

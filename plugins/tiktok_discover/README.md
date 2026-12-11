@@ -44,9 +44,11 @@ image; performer names link to their Stash pages.
    to fetch updated feeds.
 
 Use **Save Gender Filter** on the Creators tab to persist the selected performer
-genders in the Stash plugin settings. Use **Save Settings** for Additional
-TikTok Creator URLs, **Recent Window (days)**, **Show Following Only**,
-**Videos Per Creator**, **Show Hidden Creators**, and **Show Ignored
+genders in the Stash plugin settings. The **Performer picture size** slider
+adjusts and saves grouped creator images from 32 to 128 pixels (default 56).
+Use **Save Settings** for
+Additional TikTok Creator URLs, **Recent Window (days)**, **Show Following
+Only**, **Videos Per Creator**, **Show Hidden Creators**, and **Show Ignored
 Videos/Photos**. The
 recent window controls which fetched posts are displayed; set it to `0` to show
 all fetched posts. Videos Per Creator accepts values from 1 to 50. Follows are

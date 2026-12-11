@@ -12,6 +12,10 @@ settings:
     displayName: Creator Genders
     description: Comma-separated Stash performer genders selected on the TikTok Discover Creators tab. Use ALL to include every gender.
     type: STRING
+  creatorImageSize:
+    displayName: Creator Image Size
+    description: Performer image size in pixels, adjusted with the slider on the Creators tab.
+    type: NUMBER
   videosPerCreator:
     displayName: Videos Per Creator
     description: Maximum recent posts fetched for each creator.

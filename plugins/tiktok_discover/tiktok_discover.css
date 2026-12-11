@@ -4,6 +4,7 @@
 
 .tiktok-page {
   display: flex;
+  height: calc(100vh - 72px);
   flex-direction: column;
   min-height: calc(100vh - 72px);
   box-sizing: border-box;
@@ -84,6 +85,10 @@
 
 .tiktok-tab-pane[hidden] {
   display: none;
+}
+
+.tiktok-creators-pane {
+  overflow-y: auto;
 }
 
 .tiktok-video-toolbar {
@@ -225,21 +230,56 @@
 }
 
 .tiktok-creator-section {
-  flex: 0 0 auto;
-  max-height: 260px;
-  overflow: auto;
+  flex: 1 0 auto;
+  overflow: visible;
   padding: 12px 24px;
   border-bottom: 1px solid #3b3d42;
 }
 
-.tiktok-creator-section h3 {
-  margin: 0 0 8px;
+.tiktok-creator-section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 12px;
+}
+
+.tiktok-creator-section-heading h3 {
+  margin: 0;
   font-size: 0.95rem;
+}
+
+.tiktok-creator-image-size-control {
+  display: grid;
+  grid-template-columns: auto minmax(100px, 200px) 48px;
+  align-items: center;
+  gap: 10px;
+  color: #d3d5da;
+  font-size: 0.84rem;
+}
+
+.tiktok-creator-image-size-input {
+  width: 100%;
+  accent-color: #e50b4f;
+}
+
+.tiktok-creator-image-size-input:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.tiktok-creator-image-size-value {
+  color: #aeb1b8;
+  text-align: right;
+  white-space: nowrap;
 }
 
 .tiktok-creator-list {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-template-columns: repeat(
+    auto-fill,
+    minmax(max(220px, calc(var(--tiktok-performer-image-size, 56px) + 160px)), 1fr)
+  );
   gap: 10px;
 }
 
@@ -261,9 +301,9 @@
 
 .tiktok-performer-avatar,
 .tiktok-performer-avatar-fallback {
-  flex: 0 0 40px;
-  width: 40px;
-  height: 40px;
+  flex: 0 0 var(--tiktok-performer-image-size, 56px);
+  width: var(--tiktok-performer-image-size, 56px);
+  height: var(--tiktok-performer-image-size, 56px);
   border-radius: 50%;
 }
 
@@ -508,6 +548,7 @@
 
 @media (max-width: 650px) {
   .tiktok-page {
+    height: calc(100vh - 56px);
     min-height: calc(100vh - 56px);
     padding: 12px;
   }
@@ -546,6 +587,16 @@
 
   .tiktok-creator-section {
     padding: 12px 14px;
+  }
+
+  .tiktok-creator-section-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .tiktok-creator-image-size-control {
+    grid-template-columns: auto minmax(100px, 1fr) 48px;
+    width: 100%;
   }
 
   .tiktok-creator-list {

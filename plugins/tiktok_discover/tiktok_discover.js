@@ -8,6 +8,10 @@
   const DEFAULT_VIDEOS_PER_CREATOR = 10;
   const DEFAULT_RECENT_DAYS = 30;
   const MAX_VIDEOS_PER_CREATOR = 50;
+  const CREATOR_IMAGE_SIZE_MIN = 32;
+  const CREATOR_IMAGE_SIZE_MAX = 128;
+  const CREATOR_IMAGE_SIZE_STEP = 8;
+  const DEFAULT_CREATOR_IMAGE_SIZE = 56;
   const CREATOR_GENDERS = [
     { value: "FEMALE", label: "Female" },
     { value: "MALE", label: "Male" },
@@ -30,6 +34,7 @@
   let downloadedLookupPromise;
   let downloadedLookupLoaded = false;
   let currentShowDownloadedPosts = false;
+  let currentCreatorImageSize = DEFAULT_CREATOR_IMAGE_SIZE;
   let currentSettings = {};
   let currentDownloaderSettings = {};
   let creatorsLoaded = false;
@@ -391,6 +396,26 @@
     return isSettingEnabled(settings.showIgnoredPosts);
   }
 
+  function normalizedCreatorImageSize(value) {
+    const numericValue = Number(value);
+    if (!Number.isFinite(numericValue)) return DEFAULT_CREATOR_IMAGE_SIZE;
+    const steppedValue = Math.round(numericValue / CREATOR_IMAGE_SIZE_STEP) *
+      CREATOR_IMAGE_SIZE_STEP;
+    return Math.max(
+      CREATOR_IMAGE_SIZE_MIN,
+      Math.min(CREATOR_IMAGE_SIZE_MAX, steppedValue),
+    );
+  }
+
+  function applyCreatorImageSize(panel, size) {
+    const list = panel.querySelector(".tiktok-creator-list");
+    const output = panel.querySelector(".tiktok-creator-image-size-value");
+    if (list) {
+      list.style.setProperty("--tiktok-performer-image-size", size + "px");
+    }
+    if (output) output.textContent = size + " px";
+  }
+
   function selectedCreatorGenders(settings) {
     const raw = settings.creatorGenders;
     const values = Array.isArray(raw)
@@ -458,6 +483,16 @@
     });
   }
 
+  function combineSceneFiltersWithOr(criteria) {
+    let combined = null;
+    for (let index = criteria.length - 1; index >= 0; index -= 1) {
+      combined = combined
+        ? Object.assign({}, criteria[index], { OR: combined })
+        : criteria[index];
+    }
+    return combined;
+  }
+
   function findDownloadedPostsForBatch(videos) {
     const criteria = [];
     videos.forEach(function (video) {
@@ -466,8 +501,7 @@
         criteria.push({ url: { value: id, modifier: "INCLUDES" } });
         criteria.push({ title: { value: id, modifier: "INCLUDES" } });
         criteria.push({ details: { value: id, modifier: "INCLUDES" } });
-      }
-      if (video.url) {
+      } else if (video.url) {
         criteria.push({ url: { value: video.url, modifier: "EQUALS" } });
       }
     });
@@ -476,7 +510,7 @@
       "query($scene_filter:SceneFilterType,$filter:FindFilterType){" +
       "findScenes(scene_filter:$scene_filter,filter:$filter){scenes{id urls title details}}}",
       {
-        scene_filter: { OR: criteria },
+        scene_filter: combineSceneFiltersWithOr(criteria),
         filter: { per_page: -1 },
       },
     ).then(function (data) {
@@ -493,8 +527,8 @@
       return Promise.resolve();
     }
     const batches = [];
-    for (let index = 0; index < videos.length; index += 75) {
-      batches.push(videos.slice(index, index + 75));
+    for (let index = 0; index < videos.length; index += 20) {
+      batches.push(videos.slice(index, index + 20));
     }
     const downloaded = new Set();
     downloadedLookupPromise = runWithConcurrency(batches, 3, function (batch) {
@@ -644,6 +678,10 @@
     page.querySelector(".tiktok-following-only-input").checked = isFollowingOnly(settings);
     page.querySelector(".tiktok-show-hidden-creators-input").checked = showHiddenCreators(settings);
     page.querySelector(".tiktok-show-ignored-posts-input").checked = showIgnoredPosts(settings);
+    currentCreatorImageSize = normalizedCreatorImageSize(settings.creatorImageSize);
+    const imageSizeInput = page.querySelector(".tiktok-creator-image-size-input");
+    imageSizeInput.value = String(currentCreatorImageSize);
+    applyCreatorImageSize(page, currentCreatorImageSize);
     const genders = selectedCreatorGenders(settings);
     page.querySelectorAll(".tiktok-gender-input").forEach(function (input) {
       input.checked = input.value === "ALL"
@@ -742,6 +780,24 @@
       saveButton.textContent = "Save Gender Filter";
     }).finally(function () {
       saveButton.disabled = false;
+    });
+  }
+
+  function saveCreatorImageSize(panel, input) {
+    const size = normalizedCreatorImageSize(input.value);
+    input.disabled = true;
+    input.value = String(size);
+    applyCreatorImageSize(panel, size);
+    updatePluginSettings({ creatorImageSize: size }).then(function () {
+      currentSettings = Object.assign({}, currentSettings, { creatorImageSize: size });
+      currentCreatorImageSize = size;
+      showStatus("Performer image size saved.", false);
+    }).catch(function (error) {
+      input.value = String(currentCreatorImageSize);
+      applyCreatorImageSize(panel, currentCreatorImageSize);
+      showStatus(error.message || "Could not save performer image size", true);
+    }).finally(function () {
+      input.disabled = false;
     });
   }
 
@@ -1058,6 +1114,7 @@
       );
       const fetchedVideos = [];
       const fetchedCreators = new Set();
+      const feedErrors = [];
       let failures = 0;
       let completed = 0;
       grid.replaceChildren(element(
@@ -1071,6 +1128,9 @@
           fetchedCreators.add(creatorKey(creator.url));
         }).catch(function (error) {
           failures += 1;
+          feedErrors.push(
+            creator.name + ": " + (error.message || "unknown feed error").slice(0, 200),
+          );
           console.error("[TikTok Discover] Could not fetch " + creator.name, error);
         }).finally(function () {
           completed += 1;
@@ -1097,7 +1157,12 @@
         return duplicateCheck.then(function () {
           renderVideos(panel);
           const warnings = [];
-          if (failures) warnings.push(failures + " creator feed(s) could not be loaded.");
+          if (failures) {
+            warnings.push(
+              failures + " creator feed(s) could not be loaded (" +
+              feedErrors.slice(0, 3).join("; ") + ").",
+            );
+          }
           if (duplicateCheckError) {
             warnings.push(
               "Could not check Stash for previously downloaded posts; duplicates may be shown: " +
@@ -1148,7 +1213,7 @@
     const status = element("div", "tiktok-status");
     status.hidden = true;
 
-    const creatorsPane = element("section", "tiktok-tab-pane");
+    const creatorsPane = element("section", "tiktok-tab-pane tiktok-creators-pane");
     creatorsPane.id = "tiktok-creators-pane";
     creatorsPane.setAttribute("role", "tabpanel");
     creatorsPane.setAttribute("aria-label", "TikTok creators");
@@ -1247,8 +1312,31 @@
     settingsSection.appendChild(settingsGrid);
 
     const creatorSection = element("section", "tiktok-creator-section");
-    creatorSection.append(
+    const creatorSectionHeading = element("div", "tiktok-creator-section-heading");
+    creatorSectionHeading.appendChild(
       element("h3", "", "Creators — follow independently of Stash favorites"),
+    );
+    const creatorImageSizeLabel = element("label", "tiktok-creator-image-size-control");
+    creatorImageSizeLabel.appendChild(element("span", "", "Performer picture size"));
+    const creatorImageSizeInput = element("input", "tiktok-creator-image-size-input");
+    creatorImageSizeInput.type = "range";
+    creatorImageSizeInput.min = String(CREATOR_IMAGE_SIZE_MIN);
+    creatorImageSizeInput.max = String(CREATOR_IMAGE_SIZE_MAX);
+    creatorImageSizeInput.step = String(CREATOR_IMAGE_SIZE_STEP);
+    creatorImageSizeInput.value = String(DEFAULT_CREATOR_IMAGE_SIZE);
+    creatorImageSizeInput.setAttribute("aria-label", "Performer picture size");
+    const creatorImageSizeOutput = element("output", "tiktok-creator-image-size-value");
+    creatorImageSizeOutput.textContent = DEFAULT_CREATOR_IMAGE_SIZE + " px";
+    creatorImageSizeInput.addEventListener("input", function () {
+      applyCreatorImageSize(panel, Number(creatorImageSizeInput.value));
+    });
+    creatorImageSizeInput.addEventListener("change", function () {
+      saveCreatorImageSize(panel, creatorImageSizeInput);
+    });
+    creatorImageSizeLabel.append(creatorImageSizeInput, creatorImageSizeOutput);
+    creatorSectionHeading.appendChild(creatorImageSizeLabel);
+    creatorSection.append(
+      creatorSectionHeading,
       element("div", "tiktok-creator-list"),
     );
     creatorsPane.append(genderFilter, settingsSection, creatorSection);

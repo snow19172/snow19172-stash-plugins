@@ -7,6 +7,8 @@ settings. Its **Creators** and **Videos** tabs load independently, so changing
 creator follows, visibility, or filters does not automatically refetch post feeds.
 The creator list is grouped by performer and shows each performer's small Stash
 image; performer names link to their Stash pages.
+Performer pages also provide compact Follow/Following and Hide/Restore controls
+for their TikTok profile URLs.
 
 ## Requirements
 
@@ -77,6 +79,12 @@ stores the selected creator's dates locally and restores them when that creator
 is selected again.
 The Creator Posts view shows the selected creator's Stash image and gender.
 When matched to a Stash performer, their name links back to that performer page.
+It also includes TikTok scenes and images attached to that performer in Stash
+when the current TikTok feed no longer returns them; these cards are marked
+**In Stash; not returned by TikTok** and ordered by date, using numeric TikTok
+IDs only to break ties between Stash-only posts.
+If TikTok's current feed cannot be fetched, matching Stash-only posts are still
+shown with a warning.
 Loading progress shows creator feeds completed and the requested post maximum;
 video and photo totals update as each feed returns.
 

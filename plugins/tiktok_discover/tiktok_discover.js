@@ -61,6 +61,9 @@
   let followingWriteInProgress = false;
   let visibilityWriteInProgress = false;
   let pluginSettingsWriteInProgress = false;
+  let performerPageId = "";
+  let performerPageRequestId = 0;
+  let performerPageLoadInProgress = false;
 
   function gql(query, variables) {
     return fetch("/graphql", {
@@ -527,6 +530,117 @@
     return true;
   }
 
+  function tiktokPostId(url) {
+    try {
+      const parsed = new URL(String(url || ""));
+      const host = parsed.hostname.toLowerCase();
+      if (host !== "tiktok.com" && !host.endsWith(".tiktok.com")) return "";
+      const segments = parsed.pathname.split("/").filter(Boolean);
+      for (let index = 0; index < segments.length - 1; index += 1) {
+        if ((segments[index] === "video" || segments[index] === "photo") &&
+            /^\d+$/.test(segments[index + 1])) {
+          return segments[index + 1];
+        }
+      }
+    } catch (error) {
+      return "";
+    }
+    return "";
+  }
+
+  function stashDateTimestamp(value) {
+    if (typeof value !== "string" || !value) return null;
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(value)
+      ? new Date(value + "T12:00:00")
+      : new Date(value);
+    return Number.isNaN(date.getTime()) ? null : Math.floor(date.getTime() / 1000);
+  }
+
+  function fetchStashCreatorPosts(creator) {
+    if (!creator.id) return Promise.resolve([]);
+    return gql(
+      "query($scene_filter:SceneFilterType,$image_filter:ImageFilterType,$filter:FindFilterType){" +
+      "findScenes(scene_filter:$scene_filter,filter:$filter){" +
+      "scenes{id title details urls date paths{screenshot}}}" +
+      "findImages(image_filter:$image_filter,filter:$filter){" +
+      "images{id title details urls date paths{thumbnail}}}}",
+      {
+        scene_filter: {
+          performers: { value: [String(creator.id)], modifier: "INCLUDES" },
+        },
+        image_filter: {
+          performers: { value: [String(creator.id)], modifier: "INCLUDES" },
+        },
+        filter: { per_page: -1 },
+      },
+    ).then(function (data) {
+      function mapStashItems(items, mediaType, thumbnailPath) {
+        const mapped = [];
+        const seen = new Set();
+        (items || []).forEach(function (item) {
+          const urls = Array.isArray(item.urls) ? item.urls : [];
+          const sourceUrl = urls.find(function (url) { return !!tiktokPostId(url); });
+          const id = tiktokPostId(sourceUrl);
+          if (!sourceUrl || !id || seen.has(id)) return;
+          seen.add(id);
+          const date = stashDateTimestamp(item.date);
+          mapped.push({
+            id: id,
+            stashId: String(item.id),
+            creator: creator.name,
+            handle: creator.handle,
+            profileUrl: creator.url,
+            url: postKey(sourceUrl),
+            mediaType: mediaType,
+            title: item.title || item.details || ("TikTok " + mediaType),
+            thumbnail: item.paths && item.paths[thumbnailPath]
+              ? item.paths[thumbnailPath]
+              : "",
+            timestamp: date,
+            viewCount: null,
+            duration: null,
+            stashOnly: true,
+          });
+        });
+        return mapped;
+      }
+      return mapStashItems(
+        (data.findScenes || {}).scenes,
+        "video",
+        "screenshot",
+      ).concat(mapStashItems(
+        (data.findImages || {}).images,
+        "photo",
+        "thumbnail",
+      ));
+    });
+  }
+
+  function mergeStashOnlyPosts(feedPosts, stashPosts) {
+    const feedKeys = new Set(feedPosts.map(function (post) { return postKey(post.url); }));
+    const feedIds = new Set(feedPosts.map(function (post) {
+      return tiktokPostId(post.url) || String(post.id || "");
+    }));
+    const stashOnly = stashPosts.filter(function (post) {
+      const key = postKey(post.url);
+      const id = tiktokPostId(post.url) || String(post.id || "");
+      return !feedKeys.has(key) && !feedIds.has(id);
+    });
+    return stashOnly;
+  }
+
+  function compareCreatorPostsByDateAndOfflineId(a, b) {
+    const dateDifference = (b.timestamp || 0) - (a.timestamp || 0);
+    if (dateDifference) return dateDifference;
+    if (a.stashOnly && b.stashOnly && /^\d+$/.test(a.id) && /^\d+$/.test(b.id)) {
+      const left = a.id.replace(/^0+/, "") || "0";
+      const right = b.id.replace(/^0+/, "") || "0";
+      if (left.length !== right.length) return right.length - left.length;
+      if (left !== right) return left > right ? -1 : 1;
+    }
+    return 0;
+  }
+
   function localDateString(date) {
     const year = date.getFullYear();
     const month = String(date.getMonth() + 1).padStart(2, "0");
@@ -744,6 +858,221 @@
       debugLoggingEnabled = result.debugLogging;
       creatorPostsSettings = result.creatorPostsSettings;
     });
+  }
+
+  function performerIdFromPath() {
+    const match = window.location.pathname.match(/^\/performers\/(\d+)/);
+    return match ? match[1] : "";
+  }
+
+  function performerEditButton() {
+    return Array.from(document.querySelectorAll("button")).find(function (button) {
+      return /^edit$/i.test((button.textContent || "").trim());
+    });
+  }
+
+  function renderPerformerPageActions(performer, profiles, anchor) {
+    if (!anchor.isConnected) {
+      const currentEditButton = performerEditButton();
+      if (!currentEditButton || !currentEditButton.parentElement) return;
+      anchor = currentEditButton.parentElement;
+    }
+    document.querySelectorAll(".tiktok-performer-discover-actions").forEach(function (item) {
+      item.remove();
+    });
+    const group = element("div", "tiktok-performer-discover-actions");
+    group.dataset.performerId = performer.id;
+    if (!profiles.length) {
+      group.appendChild(element(
+        "span",
+        "tiktok-performer-discover-note",
+        "TikTok Discover: add a TikTok profile URL to use follow and hide controls.",
+      ));
+    }
+
+    profiles.forEach(function (creator) {
+      const actions = element("div", "tiktok-performer-discover-profile");
+      actions.appendChild(element("span", "tiktok-performer-action-handle", "@" + creator.handle));
+      const followButton = element(
+        "button",
+        "tiktok-follow-button",
+        currentFollowing.has(creatorKey(creator.url)) ? "Following" : "Follow",
+      );
+      followButton.type = "button";
+      followButton.disabled = followingWriteInProgress;
+      followButton.classList.toggle(
+        "tiktok-following",
+        currentFollowing.has(creatorKey(creator.url)),
+      );
+      followButton.setAttribute(
+        "aria-label",
+        (currentFollowing.has(creatorKey(creator.url)) ? "Unfollow " : "Follow ") +
+        creator.name + " on TikTok",
+      );
+      followButton.addEventListener("click", function () {
+        if (followingWriteInProgress) return;
+        followingWriteInProgress = true;
+        let saved = false;
+        const nextFollowing = new Set(currentFollowing);
+        const key = creatorKey(creator.url);
+        if (nextFollowing.has(key)) nextFollowing.delete(key);
+        else nextFollowing.add(key);
+        group.querySelectorAll("button").forEach(function (button) {
+          button.disabled = true;
+        });
+        runPluginOperation(PLUGIN_ID, {
+          mode: "write_following",
+          following: Array.from(nextFollowing),
+        }).then(function (result) {
+          if (!Array.isArray(result.following)) {
+            throw new Error("TikTok follow list could not be saved");
+          }
+          currentFollowing = new Set(result.following.map(creatorKey));
+          saved = true;
+          const panel = document.getElementById(PANEL_ID);
+          if (panel) renderCreators(panel);
+        }).catch(function (error) {
+          group.querySelectorAll("button").forEach(function (button) {
+            button.disabled = false;
+          });
+          console.error("[TikTok Discover] Could not update performer follow state", error);
+          showPerformerPageActionError(group, error);
+        }).finally(function () {
+          followingWriteInProgress = false;
+          if (saved) renderPerformerPageActions(performer, profiles, anchor);
+        });
+      });
+
+      const hidden = currentHiddenCreators.has(creatorKey(creator.url));
+      const hideButton = element(
+        "button",
+        "tiktok-hide-button",
+        hidden ? "Restore" : "Hide",
+      );
+      hideButton.type = "button";
+      hideButton.disabled = visibilityWriteInProgress;
+      hideButton.setAttribute(
+        "aria-label",
+        (hidden ? "Restore " : "Hide ") + creator.name + " in TikTok Discover",
+      );
+      hideButton.addEventListener("click", function () {
+        if (visibilityWriteInProgress) return;
+        visibilityWriteInProgress = true;
+        let saved = false;
+        const nextHidden = new Set(currentHiddenCreators);
+        const key = creatorKey(creator.url);
+        if (nextHidden.has(key)) nextHidden.delete(key);
+        else nextHidden.add(key);
+        group.querySelectorAll("button").forEach(function (button) {
+          button.disabled = true;
+        });
+        saveVisibilityLists(nextHidden, currentIgnoredPosts).then(function () {
+          saved = true;
+          const panel = document.getElementById(PANEL_ID);
+          if (panel) {
+            renderCreators(panel);
+            renderVideos(panel);
+            renderCreatorPosts(panel);
+          }
+        }).catch(function (error) {
+          group.querySelectorAll("button").forEach(function (button) {
+            button.disabled = false;
+          });
+          console.error("[TikTok Discover] Could not update performer hidden state", error);
+          showPerformerPageActionError(group, error);
+        }).finally(function () {
+          visibilityWriteInProgress = false;
+          if (saved) renderPerformerPageActions(performer, profiles, anchor);
+        });
+      });
+      actions.append(followButton, hideButton);
+      group.appendChild(actions);
+    });
+    anchor.insertAdjacentElement("afterend", group);
+  }
+
+  function showPerformerPageActionError(group, error) {
+    let message = group.querySelector(".tiktok-performer-action-error");
+    if (!message) {
+      message = element("span", "tiktok-performer-action-error");
+      group.appendChild(message);
+    }
+    message.textContent = error.message || "Could not update TikTok Discover settings.";
+  }
+
+  function syncPerformerPageActions() {
+    const id = performerIdFromPath();
+    if (id !== performerPageId) {
+      performerPageId = id;
+      performerPageRequestId += 1;
+      performerPageLoadInProgress = false;
+      document.querySelectorAll(".tiktok-performer-discover-actions").forEach(function (item) {
+        item.remove();
+      });
+    }
+    if (!id || performerPageLoadInProgress ||
+        document.querySelector('.tiktok-performer-discover-actions[data-performer-id="' + id + '"]')) {
+      return;
+    }
+    const editButton = performerEditButton();
+    if (!editButton || !editButton.parentElement) return;
+    const anchor = editButton.parentElement;
+    performerPageLoadInProgress = true;
+    const requestId = performerPageRequestId;
+    gql(
+      "query($id:ID!){findPerformer(id:$id){id name urls}}",
+      { id: id },
+    ).then(function (data) {
+      const performer = data.findPerformer;
+      if (!performer || requestId !== performerPageRequestId) return;
+      const profiles = (performer.urls || []).map(function (url) {
+        const profile = tiktokProfile(url);
+        return profile
+          ? {
+            id: performer.id,
+            name: performer.name || ("@" + profile.handle),
+            handle: profile.handle,
+            url: profile.url,
+          }
+          : null;
+      }).filter(Boolean);
+      return Promise.all([readFollowing(), readVisibility()]).then(function (results) {
+        if (requestId !== performerPageRequestId) return;
+        currentFollowing = results[0];
+        currentHiddenCreators = results[1].hiddenCreators;
+        currentIgnoredPosts = results[1].ignoredPosts;
+        currentShowDownloadedPosts = results[1].showDownloadedPosts;
+        debugLoggingEnabled = results[1].debugLogging;
+        creatorPostsSettings = results[1].creatorPostsSettings;
+        renderPerformerPageActions(performer, profiles, anchor);
+      });
+    }).catch(function (error) {
+      if (requestId !== performerPageRequestId) return;
+      console.error("[TikTok Discover] Could not load performer actions", error);
+      const retryGroup = element("div", "tiktok-performer-discover-actions");
+      retryGroup.dataset.performerId = id;
+      const retry = element("button", "tiktok-hide-button", "Retry TikTok Discover controls");
+      retry.type = "button";
+      retry.addEventListener("click", function () {
+        retryGroup.remove();
+        syncPerformerPageActions();
+      });
+      retryGroup.append(retry, element(
+        "span",
+        "tiktok-performer-action-error",
+        error.message || "Could not load TikTok Discover controls.",
+      ));
+      anchor.insertAdjacentElement("afterend", retryGroup);
+    }).finally(function () {
+      if (requestId === performerPageRequestId) performerPageLoadInProgress = false;
+    });
+  }
+
+  function installPerformerPageActions() {
+    const observer = new MutationObserver(syncPerformerPageActions);
+    observer.observe(document.documentElement, { childList: true, subtree: true });
+    window.addEventListener("popstate", syncPerformerPageActions);
+    syncPerformerPageActions();
   }
 
   function toggleCreatorHidden(panel, creator) {
@@ -1145,6 +1474,13 @@
     const details = [formatDate(video.timestamp), formatViews(video.viewCount)].filter(Boolean).join(" · ");
     const metadata = element("div", "tiktok-metadata", details);
     if (ignored) metadata.appendChild(element("span", "tiktok-ignored-label", "Ignored"));
+    if (video.stashOnly) {
+      metadata.appendChild(element(
+        "span",
+        "tiktok-stash-only-label",
+        "In Stash; not returned by TikTok",
+      ));
+    }
     const actions = element("div", "tiktok-actions");
     const openLink = element("a", "tiktok-open-link", "Open TikTok");
     openLink.href = video.url;
@@ -1398,7 +1734,7 @@
       ));
       return;
     }
-    visible.sort(function (a, b) { return (b.timestamp || 0) - (a.timestamp || 0); });
+    visible.sort(compareCreatorPostsByDateAndOfflineId);
     visible.forEach(function (video) {
       grid.appendChild(makeCard(panel, video, currentDownloaderSettings, {
         downloadedPosts: selectedCreatorPostsDownloaded,
@@ -1430,9 +1766,41 @@
     selectedCreatorPostsLoadInProgress = true;
     showStatus("", false);
     renderCreatorPosts(panel);
-    return fetchCreatorVideos(creator, creatorPostsSettings.postsPerCreator).then(function (posts) {
+    const stashPostsPromise = fetchStashCreatorPosts(creator).catch(function (error) {
+      recordDebugFailure(
+        "Could not load Stash posts for " + creator.name + ": " +
+        (error.message || "Stash query failed"),
+      );
+      showStatus(
+        "Could not check Stash posts for " + creator.name + ": " +
+        (error.message || "Stash query failed"),
+        true,
+      );
+      return [];
+    });
+    let feedError = null;
+    const feedPostsPromise = fetchCreatorVideos(
+      creator,
+      creatorPostsSettings.postsPerCreator,
+    ).catch(function (error) {
+      feedError = error;
+      recordDebugFailure(
+        "Individual creator feed failed for " + creator.name + ": " +
+        (error.message || "unknown feed error"),
+      );
+      return [];
+    });
+    return Promise.all([
+      feedPostsPromise,
+      stashPostsPromise,
+    ]).then(function (results) {
       if (requestId !== selectedCreatorPostsRequestId) return false;
-      selectedCreatorPosts = posts;
+      const posts = results[0];
+      const stashOnlyPosts = mergeStashOnlyPosts(posts, results[1]);
+      selectedCreatorPosts = posts.concat(stashOnlyPosts);
+      selectedCreatorPostsDownloaded = new Set(stashOnlyPosts.map(function (post) {
+        return postKey(post.url);
+      }));
       selectedCreatorPostsLoaded = true;
       const dateRange = creatorPostDateRange(creator);
       const dateMatchedCount = posts.filter(function (video) {
@@ -1442,14 +1810,29 @@
         return !video.timestamp;
       }).length;
       recordDebugFailure(
-        "Creator Posts date filter for @" + creator.handle + ": fetched " +
-        posts.length + ", matched " + dateMatchedCount + ", missing timestamps " +
-        missingTimestampCount + ", start=" + (dateRange.startDate || "none") +
+        "Creator Posts for @" + creator.handle + ": webpage returned " +
+        posts.length + " posts, " + stashOnlyPosts.length +
+        " additional Stash-only posts; date-filter matched " + dateMatchedCount +
+        " webpage posts, missing timestamps " + missingTimestampCount +
+        ", start=" + (dateRange.startDate || "none") +
         ", stop=" + (dateRange.stopDate || "none") + ", viewAll=" + dateRange.viewAll,
       );
       renderCreatorPosts(panel);
+      if (feedError) {
+        showStatus(
+          "Could not load TikTok feed for " + creator.name + ": " +
+          (feedError.message || "unknown feed error") +
+          (stashOnlyPosts.length
+            ? " Stash-only posts are still shown."
+            : " No Stash-only posts were found."),
+          true,
+        );
+      }
       return findDownloadedPostKeys(posts).then(function (downloaded) {
         if (requestId !== selectedCreatorPostsRequestId) return false;
+        selectedCreatorPostsDownloaded.forEach(function (key) {
+          downloaded.add(key);
+        });
         selectedCreatorPostsDownloaded = downloaded;
         selectedCreatorPostsDownloadedLoaded = true;
         return true;
@@ -2335,4 +2718,5 @@
   }
 
   registerPage();
+  installPerformerPageActions();
 })();

@@ -612,6 +612,44 @@
   cursor: wait;
 }
 
+.tiktok-performer-discover-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  margin-top: 6px;
+}
+
+.tiktok-performer-discover-profile {
+  display: flex;
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.tiktok-performer-action-handle,
+.tiktok-performer-discover-note {
+  max-width: 180px;
+  overflow: hidden;
+  color: #aeb1b8;
+  font-size: 0.78rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tiktok-performer-discover-actions .tiktok-follow-button,
+.tiktok-performer-discover-actions .tiktok-hide-button {
+  padding: 5px 8px;
+  font-size: 0.78rem;
+}
+
+.tiktok-performer-action-error {
+  color: #ff8e8e;
+  font-size: 0.78rem;
+}
+
 .tiktok-follow-button.tiktok-following {
   border-color: #565962;
   background: #292c32;
@@ -747,6 +785,14 @@
   font-weight: 600;
 }
 
+.tiktok-stash-only-label {
+  display: inline-block;
+  margin-left: 8px;
+  color: #aeb1b8;
+  font-size: 0.78rem;
+  font-style: italic;
+}
+
 .tiktok-card-downloaded {
   border-color: #567b55;
 }
@@ -872,5 +918,10 @@
 
   .tiktok-creator-list {
     grid-template-columns: 1fr;
+  }
+
+  .tiktok-performer-discover-actions .tiktok-follow-button,
+  .tiktok-performer-discover-actions .tiktok-hide-button {
+    min-height: 36px;
   }
 }

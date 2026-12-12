@@ -1,5 +1,7 @@
 # TikTok Discover
 
+See [CHANGELOG.md](./CHANGELOG.md) for recent changes.
+
 TikTok Discover adds a page to Stash's main navigation with recent posts from
 creators in your Stash library. It pulls TikTok profile URLs from Stash performers,
 regardless of Stash favorites, and supports additional creator URLs in the plugin
@@ -8,7 +10,8 @@ creator follows, visibility, or filters does not automatically refetch post feed
 The creator list is grouped by performer and shows each performer's small Stash
 image; performer names link to their Stash pages.
 Performer pages also provide compact Follow/Following and Hide/Restore controls
-for their TikTok profile URLs.
+for their TikTok profile URLs, plus a **Posts** link that opens TikTok Discover
+in a new tab with that creator's Creator Posts selected.
 
 ## Requirements
 
@@ -85,6 +88,12 @@ when the current TikTok feed no longer returns them; these cards are marked
 IDs only to break ties between Stash-only posts.
 If TikTok's current feed cannot be fetched, matching Stash-only posts are still
 shown with a warning.
+When a matching Stash scene or image is available, clicking a post's cover
+opens that Stash record; **Open TikTok Page** remains available on the card.
+Stash-only posts remain visible even when showing other downloaded posts is
+disabled, and use a yellow Downloaded banner to distinguish them from posts
+still returned by TikTok. **Ignore All Shown** adds the Creator Posts currently
+visible under the selected date and display settings to the ignore list.
 Loading progress shows creator feeds completed and the requested post maximum;
 video and photo totals update as each feed returns.
 
@@ -93,6 +102,7 @@ URL or ID, including photo galleries. The Videos tab hides matching posts by
 default; turn on **Show Already Downloaded Posts** to include them. Downloaded
 posts shown in either view have a
 translucent green **Downloaded** banner over the right edge of their thumbnail.
+Stash-only posts use a yellow banner because TikTok no longer returns them.
 When ignored posts are shown, they have a matching translucent red **Ignored**
 banner. Both badges sit diagonally at the top-right of the cover. Visibility
 preferences are stored locally in `visibility.json`.

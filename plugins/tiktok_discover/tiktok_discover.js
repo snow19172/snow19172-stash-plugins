@@ -294,6 +294,8 @@
         : element("strong", "tiktok-performer-name", group.name);
       if (group.id) {
         title.href = "/performers/" + encodeURIComponent(group.id);
+        title.target = "_blank";
+        title.rel = "noopener noreferrer";
         title.title = "Open performer in Stash";
       }
       const count = element(
@@ -596,6 +598,7 @@
             thumbnail: item.paths && item.paths[thumbnailPath]
               ? item.paths[thumbnailPath]
               : "",
+            stashPath: stashRecordPath(mediaType === "photo" ? "image" : "scene", item.id),
             timestamp: date,
             viewCount: null,
             duration: null,
@@ -754,6 +757,12 @@
     });
   }
 
+  function stashRecordPath(type, id) {
+    if (id === null || id === undefined || String(id).trim() === "") return "";
+    return "/" + (type === "image" ? "images" : "scenes") + "/" +
+      encodeURIComponent(String(id));
+  }
+
   function combineUrlCriteriaWithOr(criteria) {
     let combined = null;
     for (let index = criteria.length - 1; index >= 0; index -= 1) {
@@ -785,14 +794,21 @@
         filter: { per_page: -1 },
       },
     ).then(function (data) {
-      const scenes = (data.findScenes || {}).scenes || [];
-      const images = (data.findImages || {}).images || [];
+      const scenes = ((data.findScenes || {}).scenes || []).map(function (item) {
+        return Object.assign({}, item, { stashPath: stashRecordPath("scene", item.id) });
+      });
+      const images = ((data.findImages || {}).images || []).map(function (item) {
+        return Object.assign({}, item, { stashPath: stashRecordPath("image", item.id) });
+      });
       return scenes.concat(images);
     });
   }
 
   function findDownloadedPostKeys(videos) {
     if (!videos.length) return Promise.resolve(new Set());
+    videos.forEach(function (video) {
+      if (!video.stashOnly) delete video.stashPath;
+    });
     const batches = [];
     for (let index = 0; index < videos.length; index += 10) {
       batches.push(videos.slice(index, index + 10));
@@ -801,8 +817,12 @@
     return runWithConcurrency(batches, 3, function (batch) {
       return findDownloadedPostsForBatch(batch).then(function (scenes) {
         batch.forEach(function (video) {
-          if (scenes.some(function (item) { return videoMatchesStashItem(video, item); })) {
+          const stashItem = scenes.find(function (item) {
+            return videoMatchesStashItem(video, item);
+          });
+          if (stashItem) {
             downloaded.add(postKey(video.url));
+            video.stashPath = stashItem.stashPath;
           }
         });
       });
@@ -869,6 +889,13 @@
     return Array.from(document.querySelectorAll("button")).find(function (button) {
       return /^edit$/i.test((button.textContent || "").trim());
     });
+  }
+
+  function creatorPostsPageHref(creator) {
+    const destination = new URL(ROUTE_PATH, window.location.origin);
+    destination.searchParams.set("view", "creator-posts");
+    destination.searchParams.set("creatorUrl", creator.url);
+    return destination.href;
   }
 
   function renderPerformerPageActions(performer, profiles, anchor) {
@@ -985,7 +1012,16 @@
           if (saved) renderPerformerPageActions(performer, profiles, anchor);
         });
       });
-      actions.append(followButton, hideButton);
+      const postsLink = element("a", "tiktok-view-creator-posts", "Posts");
+      postsLink.href = creatorPostsPageHref(creator);
+      postsLink.target = "_blank";
+      postsLink.rel = "noopener noreferrer";
+      postsLink.setAttribute(
+        "aria-label",
+        "Open Creator Posts for " + creator.name + " in a new tab",
+      );
+      postsLink.title = "Open this creator's posts in TikTok Discover";
+      actions.append(followButton, hideButton, postsLink);
       group.appendChild(actions);
     });
     anchor.insertAdjacentElement("afterend", group);
@@ -1113,6 +1149,56 @@
       renderCreators(panel);
       renderVideos(panel);
       if (onUpdated) onUpdated();
+    });
+  }
+
+  function visibleCreatorPosts() {
+    if (!selectedCreatorPostsLoaded || !selectedCreatorPostsDownloadedLoaded ||
+        selectedCreatorPostsLoadInProgress) {
+      return [];
+    }
+    const creator = currentCreators.find(function (item) {
+      return creatorKey(item.url) === selectedCreatorPostUrl;
+    });
+    if (!creator) return [];
+    const dateRange = creatorPostDateRange(creator);
+    return selectedCreatorPosts.filter(function (video) {
+      return postIsWithinDateRange(video, dateRange) &&
+        (creatorPostsSettings.showIgnoredPosts ||
+          !currentIgnoredPosts.has(postKey(video.url))) &&
+        (creatorPostsSettings.showDownloadedPosts ||
+          video.stashOnly ||
+          !selectedCreatorPostsDownloaded.has(postKey(video.url)));
+    }).sort(compareCreatorPostsByDateAndOfflineId);
+  }
+
+  function ignoreAllShownCreatorPosts(panel) {
+    if (visibilityWriteInProgress) return;
+    const visible = visibleCreatorPosts();
+    const nextIgnoredPosts = new Set(currentIgnoredPosts);
+    visible.forEach(function (post) {
+      nextIgnoredPosts.add(postKey(post.url));
+    });
+    const addedCount = nextIgnoredPosts.size - currentIgnoredPosts.size;
+    if (!addedCount) {
+      showStatus("All currently shown Creator Posts are already ignored.", false);
+      return;
+    }
+
+    visibilityWriteInProgress = true;
+    renderCreatorPosts(panel);
+    saveVisibilityLists(currentHiddenCreators, nextIgnoredPosts).then(function () {
+      showStatus(
+        "Ignored " + addedCount + " currently shown Creator Posts.",
+        false,
+      );
+    }).catch(function (error) {
+      showStatus(error.message || "Could not ignore the currently shown posts", true);
+    }).finally(function () {
+      visibilityWriteInProgress = false;
+      renderCreators(panel);
+      renderVideos(panel);
+      renderCreatorPosts(panel);
     });
   }
 
@@ -1420,12 +1506,29 @@
       ? options.showIgnoredBanner
       : showIgnoredPosts(currentSettings);
     const thumbnailLink = element("a", "tiktok-thumbnail-link");
-    thumbnailLink.href = video.url;
-    thumbnailLink.target = "_blank";
-    thumbnailLink.rel = "noopener noreferrer";
-    thumbnailLink.setAttribute("aria-label", "Open TikTok " + mediaLabel.toLowerCase());
+    thumbnailLink.href = video.stashPath || video.url;
+    if (video.stashPath) {
+      thumbnailLink.target = "_blank";
+      thumbnailLink.rel = "noopener noreferrer";
+      thumbnailLink.setAttribute(
+        "aria-label",
+        "Open Stash " + (video.mediaType === "photo" ? "image" : "scene"),
+      );
+      thumbnailLink.title = "Open in Stash";
+    } else {
+      thumbnailLink.target = "_blank";
+      thumbnailLink.rel = "noopener noreferrer";
+      thumbnailLink.setAttribute("aria-label", "Open TikTok " + mediaLabel.toLowerCase());
+    }
     const downloadedBanner = alreadyDownloaded
-      ? element("span", "tiktok-post-banner tiktok-post-banner-downloaded", "Downloaded")
+      ? element(
+        "span",
+        "tiktok-post-banner " +
+          (video.stashOnly
+            ? "tiktok-post-banner-removed"
+            : "tiktok-post-banner-downloaded"),
+        "Downloaded",
+      )
       : null;
     if (downloadedBanner) {
       downloadedBanner.setAttribute("aria-label", "Already downloaded to Stash");
@@ -1482,7 +1585,7 @@
       ));
     }
     const actions = element("div", "tiktok-actions");
-    const openLink = element("a", "tiktok-open-link", "Open TikTok");
+    const openLink = element("a", "tiktok-open-link", "Open TikTok Page");
     openLink.href = video.url;
     openLink.target = "_blank";
     openLink.rel = "noopener noreferrer";
@@ -1646,12 +1749,17 @@
     const select = panel.querySelector(".tiktok-individual-creator-select");
     const creatorHeader = panel.querySelector(".tiktok-individual-creator-profile");
     const refreshButton = panel.querySelector(".tiktok-individual-refresh");
+    const ignoreAllButton = panel.querySelector(".tiktok-ignore-all-shown");
     const saveButton = panel.querySelector(".tiktok-save-individual-settings");
     grid.replaceChildren();
     creatorHeader.replaceChildren();
     creatorHeader.hidden = true;
     refreshButton.disabled =
       !creatorsLoaded || visibilityWriteInProgress || selectedCreatorPostsLoadInProgress;
+    const visible = visibleCreatorPosts();
+    ignoreAllButton.disabled = visibilityWriteInProgress || !visible.some(function (post) {
+      return !currentIgnoredPosts.has(postKey(post.url));
+    });
     saveButton.disabled = !creatorsLoaded || visibilityWriteInProgress;
     grid.style.setProperty(
       "--tiktok-creator-post-size",
@@ -1692,6 +1800,8 @@
       : element("h3", "tiktok-individual-creator-name", creator.name);
     if (creator.id) {
       creatorName.href = "/performers/" + encodeURIComponent(creator.id);
+      creatorName.target = "_blank";
+      creatorName.rel = "noopener noreferrer";
       creatorName.title = "Open performer in Stash";
     }
     profileDetails.append(
@@ -1718,14 +1828,6 @@
       grid.appendChild(element("div", "tiktok-empty", "Checking Stash for downloaded posts…"));
       return;
     }
-    const dateRange = creatorPostDateRange(creator);
-    const visible = selectedCreatorPosts.filter(function (video) {
-      return postIsWithinDateRange(video, dateRange) &&
-        (creatorPostsSettings.showIgnoredPosts ||
-          !currentIgnoredPosts.has(postKey(video.url))) &&
-        (creatorPostsSettings.showDownloadedPosts ||
-          !selectedCreatorPostsDownloaded.has(postKey(video.url)));
-    });
     if (!visible.length) {
       grid.appendChild(element(
         "div",
@@ -1892,9 +1994,38 @@
 
   function openCreatorPosts(panel, creator) {
     const select = panel.querySelector(".tiktok-individual-creator-select");
-    select.value = creatorKey(creator.url);
+    const key = creatorKey(creator.url);
+    if (!Array.from(select.options).some(function (option) {
+      return option.value === key;
+    })) {
+      const option = element("option", "", creator.name + " (@" + creator.handle + ")");
+      option.value = key;
+      select.appendChild(option);
+    }
+    select.value = key;
     setCreatorSubtab(panel, "posts");
     loadCreatorPosts(panel, creator, false);
+  }
+
+  function openRequestedCreatorPosts(panel) {
+    const query = new URLSearchParams(window.location.search);
+    if (query.get("view") !== "creator-posts") return;
+    const requestedUrl = query.get("creatorUrl");
+    let requestedKey;
+    try {
+      requestedKey = creatorKey(requestedUrl);
+    } catch (error) {
+      showStatus("Could not select the requested TikTok creator: " + error.message, true);
+      return;
+    }
+    const creator = currentCreators.find(function (item) {
+      return creatorKey(item.url) === requestedKey;
+    });
+    if (!creator) {
+      showStatus("The requested TikTok creator is no longer available.", true);
+      return;
+    }
+    openCreatorPosts(panel, creator);
   }
 
   function saveCreatorPostsSettings(panel) {
@@ -2472,7 +2603,21 @@
       }
       loadCreatorPosts(panel, creator, true);
     });
-    individualPostToolbar.append(creatorSelectLabel, refreshIndividualPostsButton);
+    const ignoreAllShownButton = element(
+      "button",
+      "tiktok-refresh-button tiktok-ignore-all-shown",
+      "Ignore All Shown",
+    );
+    ignoreAllShownButton.type = "button";
+    ignoreAllShownButton.disabled = true;
+    ignoreAllShownButton.addEventListener("click", function () {
+      ignoreAllShownCreatorPosts(panel);
+    });
+    individualPostToolbar.append(
+      creatorSelectLabel,
+      refreshIndividualPostsButton,
+      ignoreAllShownButton,
+    );
 
     const individualSettings = element("details", "tiktok-settings tiktok-individual-settings");
     individualSettings.appendChild(element("summary", "", "Creator Posts Display Settings"));
@@ -2654,6 +2799,7 @@
       loadCreatorData(page, true).then(function () {
         renderCreators(page);
         renderVideos(page);
+        openRequestedCreatorPosts(page);
       }).catch(function (error) {
         console.error("[TikTok Discover] Initial creator load failed", error);
       });

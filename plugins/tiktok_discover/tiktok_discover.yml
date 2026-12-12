@@ -1,0 +1,46 @@
+name: TikTok Discover
+description: Browse recent TikTok posts on a main-navigation page, grouped by Stash performer, and queue downloads through the TikTok-enabled Stash Downloader fork.
+version: 0.1.0
+url: https://github.com/snow19172/snow19172-stash-plugins
+
+settings:
+  creatorUrls:
+    displayName: Additional TikTok Creator URLs
+    description: Optional TikTok profile URLs, one per line. These are added to performers whose Stash URL field contains a TikTok profile.
+    type: STRING
+  creatorGenders:
+    displayName: Creator Genders
+    description: Comma-separated Stash performer genders selected on the TikTok Discover Creators tab. Use ALL to include every gender.
+    type: STRING
+  creatorImageSize:
+    displayName: Creator Image Size
+    description: Performer image size in pixels, adjusted with the slider on the Creators tab.
+    type: NUMBER
+  videosPerCreator:
+    displayName: Videos Per Creator
+    description: Number of posts fetched per creator. Any positive number is accepted; 50 is recommended.
+    type: NUMBER
+  showFollowingOnly:
+    displayName: Show Following Only
+    description: When enabled, fetch and display recent posts only from creators followed in the TikTok Discover panel. This can also be toggled in the panel and is saved to plugin settings.
+    type: BOOLEAN
+  showHiddenCreators:
+    displayName: Show Hidden Creators
+    description: Display creators hidden from the creator selection area and include their posts in the feed.
+    type: BOOLEAN
+  showIgnoredPosts:
+    displayName: Show Ignored Videos/Photos
+    description: Display videos and photos ignored from the TikTok Discover feed so they can be restored.
+    type: BOOLEAN
+
+exec:
+  - python
+  - "{pluginDir}/tiktok_discover.py"
+
+interface: raw
+
+ui:
+  javascript:
+    - tiktok_discover.js
+  css:
+    - tiktok_discover.css

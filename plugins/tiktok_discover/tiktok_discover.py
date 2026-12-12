@@ -25,7 +25,11 @@ DEBUG_LOG_FILENAME = "tiktok_discover.debug.log"
 MAX_DEBUG_LOG_BYTES = 1_048_576
 DEFAULT_CREATOR_POSTS_SETTINGS = {
     "postsPerCreator": 10,
-    "recentDays": 30,
+    "startDate": None,
+    "stopDate": None,
+    "viewAll": True,
+    "saveDatesPerPerformer": False,
+    "performerDateRanges": {},
     "showDownloadedPosts": False,
     "thumbnailSize": 240,
     "showIgnoredPosts": False,
@@ -98,18 +102,63 @@ def normalize_creator_posts_settings(value):
         raise ValueError("Creator posts settings must be an object")
     settings = dict(DEFAULT_CREATOR_POSTS_SETTINGS)
     settings.update(value)
+    settings.pop("recentDays", None)
     for key, minimum, maximum in (
         ("postsPerCreator", 1, MAX_LIMIT),
-        ("recentDays", 0, 36500),
         ("thumbnailSize", 120, 480),
     ):
         setting_value = settings[key]
         if type(setting_value) is not int or not minimum <= setting_value <= maximum:
             raise ValueError(f"Creator posts setting {key} must be an integer from {minimum} to {maximum}")
-    for key in ("showDownloadedPosts", "showIgnoredPosts"):
+    for key in ("viewAll", "saveDatesPerPerformer", "showDownloadedPosts", "showIgnoredPosts"):
         if not isinstance(settings[key], bool):
             raise ValueError(f"Creator posts setting {key} must be a boolean")
+    settings["startDate"] = normalize_date(settings["startDate"], "startDate")
+    settings["stopDate"] = normalize_date(settings["stopDate"], "stopDate")
+    if (
+        settings["startDate"]
+        and settings["stopDate"]
+        and settings["startDate"] > settings["stopDate"]
+    ):
+        raise ValueError("Creator posts start date must not be after the stop date")
+    date_ranges = settings["performerDateRanges"]
+    if not isinstance(date_ranges, dict):
+        raise ValueError("Creator posts performer date ranges must be an object")
+    normalized_ranges = {}
+    for profile_url, date_range in date_ranges.items():
+        _, normalized_url = normalize_profile_url(profile_url)
+        normalized_url = normalized_url.lower()
+        if not isinstance(date_range, dict):
+            raise ValueError("Creator posts performer date range must be an object")
+        start_date = normalize_date(date_range.get("startDate"), "startDate")
+        stop_date = normalize_date(date_range.get("stopDate"), "stopDate")
+        if start_date and stop_date and start_date > stop_date:
+            raise ValueError("Creator posts start date must not be after the stop date")
+        normalized_ranges[normalized_url] = {
+            "startDate": start_date,
+            "stopDate": stop_date,
+            "viewAll": date_range.get("viewAll", not (start_date or stop_date)),
+        }
+        if not isinstance(normalized_ranges[normalized_url]["viewAll"], bool):
+            raise ValueError("Creator posts viewAll setting must be a boolean")
+    settings["performerDateRanges"] = normalized_ranges
     return settings
+
+
+def normalize_date(value, setting_name):
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str):
+        raise ValueError(f"Creator posts {setting_name} must be a YYYY-MM-DD date or null")
+    try:
+        parsed = datetime.strptime(value, "%Y-%m-%d")
+    except ValueError as error:
+        raise ValueError(
+            f"Creator posts {setting_name} must be a YYYY-MM-DD date or null"
+        ) from error
+    if parsed.strftime("%Y-%m-%d") != value:
+        raise ValueError(f"Creator posts {setting_name} must be a YYYY-MM-DD date or null")
+    return value
 
 
 def normalize_post_url(value):

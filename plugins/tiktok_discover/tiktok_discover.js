@@ -14,7 +14,11 @@
   const DEFAULT_CREATOR_IMAGE_SIZE = 56;
   const DEFAULT_CREATOR_POSTS_SETTINGS = {
     postsPerCreator: 10,
-    recentDays: 30,
+    startDate: null,
+    stopDate: null,
+    viewAll: true,
+    saveDatesPerPerformer: false,
+    performerDateRanges: {},
     showDownloadedPosts: false,
     thumbnailSize: 240,
     showIgnoredPosts: false,
@@ -448,9 +452,13 @@
           !Number.isInteger(result.creatorPostsSettings.postsPerCreator) ||
           result.creatorPostsSettings.postsPerCreator < 1 ||
           result.creatorPostsSettings.postsPerCreator > MAX_VIDEOS_PER_CREATOR ||
-          !Number.isInteger(result.creatorPostsSettings.recentDays) ||
-          result.creatorPostsSettings.recentDays < 0 ||
-          result.creatorPostsSettings.recentDays > 36500 ||
+          !isNullableDate(result.creatorPostsSettings.startDate) ||
+          !isNullableDate(result.creatorPostsSettings.stopDate) ||
+          typeof result.creatorPostsSettings.viewAll !== "boolean" ||
+          typeof result.creatorPostsSettings.saveDatesPerPerformer !== "boolean" ||
+          !result.creatorPostsSettings.performerDateRanges ||
+          typeof result.creatorPostsSettings.performerDateRanges !== "object" ||
+          Array.isArray(result.creatorPostsSettings.performerDateRanges) ||
           typeof result.creatorPostsSettings.showDownloadedPosts !== "boolean" ||
           !Number.isInteger(result.creatorPostsSettings.thumbnailSize) ||
           result.creatorPostsSettings.thumbnailSize < 120 ||
@@ -481,6 +489,44 @@
 
   function isSettingEnabled(value) {
     return value === true || value === "true";
+  }
+
+  function isNullableDate(value) {
+    if (value === null) return true;
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    const parsed = new Date(value + "T00:00:00");
+    const parts = value.split("-").map(Number);
+    return !Number.isNaN(parsed.getTime()) &&
+      parsed.getFullYear() === parts[0] &&
+      parsed.getMonth() + 1 === parts[1] &&
+      parsed.getDate() === parts[2];
+  }
+
+  function creatorPostDateRange(creator) {
+    if (creatorPostsSettings.saveDatesPerPerformer && creator) {
+      const savedRange = creatorPostsSettings.performerDateRanges[creatorKey(creator.url)];
+      if (savedRange) return savedRange;
+    }
+    return creatorPostsSettings;
+  }
+
+  function postIsWithinDateRange(video, dateRange) {
+    if (dateRange.viewAll) return true;
+    const hasStart = !!dateRange.startDate;
+    const hasStop = !!dateRange.stopDate;
+    if (!hasStart && !hasStop) return true;
+    if (!video.timestamp) return false;
+    const timestamp = video.timestamp * 1000;
+    if (hasStart) {
+      const start = new Date(dateRange.startDate + "T00:00:00").getTime();
+      if (timestamp < start) return false;
+    }
+    if (hasStop) {
+      const stopExclusive = new Date(dateRange.stopDate + "T00:00:00");
+      stopExclusive.setDate(stopExclusive.getDate() + 1);
+      if (timestamp >= stopExclusive.getTime()) return false;
+    }
+    return true;
   }
 
   function isFollowingOnly(settings) {
@@ -556,25 +602,25 @@
     });
   }
 
-  function videoMatchesScene(video, scene) {
+  function videoMatchesStashItem(video, item) {
     const id = String(video.id || "");
     const idIsNumeric = /^\d+$/.test(id);
     const idPattern = idIsNumeric
       ? new RegExp("(^|\\D)" + id + "(\\D|$)")
       : null;
-    if (idPattern && [scene.title, scene.details].some(function (value) {
+    if (idPattern && [item.title, item.details].some(function (value) {
       return typeof value === "string" && idPattern.test(value);
     })) {
       return true;
     }
-    const urls = Array.isArray(scene.urls)
-      ? scene.urls
-      : (scene.url ? [scene.url] : []);
+    const urls = Array.isArray(item.urls)
+      ? item.urls
+      : (item.url ? [item.url] : []);
     return urls.some(function (value) {
       if (typeof value !== "string") return false;
       try {
         const pathSegments = new URL(value).pathname.split("/").filter(Boolean);
-        return (idIsNumeric && pathSegments[pathSegments.length - 1] === id) ||
+        return (idIsNumeric && pathSegments.includes(id)) ||
           postKey(value) === postKey(video.url);
       } catch (error) {
         return false;
@@ -582,7 +628,7 @@
     });
   }
 
-  function combineSceneFiltersWithOr(criteria) {
+  function combineUrlCriteriaWithOr(criteria) {
     let combined = null;
     for (let index = criteria.length - 1; index >= 0; index -= 1) {
       combined = combined
@@ -604,14 +650,18 @@
     });
     if (!criteria.length) return Promise.resolve([]);
     return gql(
-      "query($scene_filter:SceneFilterType,$filter:FindFilterType){" +
-      "findScenes(scene_filter:$scene_filter,filter:$filter){scenes{id urls title details}}}",
+      "query($scene_filter:SceneFilterType,$image_filter:ImageFilterType,$filter:FindFilterType){" +
+      "findScenes(scene_filter:$scene_filter,filter:$filter){scenes{id urls title details}}" +
+      "findImages(image_filter:$image_filter,filter:$filter){images{id urls}}}",
       {
-        scene_filter: combineSceneFiltersWithOr(criteria),
+        scene_filter: combineUrlCriteriaWithOr(criteria),
+        image_filter: combineUrlCriteriaWithOr(criteria),
         filter: { per_page: -1 },
       },
     ).then(function (data) {
-      return (data.findScenes || {}).scenes || [];
+      const scenes = (data.findScenes || {}).scenes || [];
+      const images = (data.findImages || {}).images || [];
+      return scenes.concat(images);
     });
   }
 
@@ -625,7 +675,7 @@
     return runWithConcurrency(batches, 3, function (batch) {
       return findDownloadedPostsForBatch(batch).then(function (scenes) {
         batch.forEach(function (video) {
-          if (scenes.some(function (scene) { return videoMatchesScene(video, scene); })) {
+          if (scenes.some(function (item) { return videoMatchesStashItem(video, item); })) {
             downloaded.add(postKey(video.url));
           }
         });
@@ -960,6 +1010,30 @@
     return node;
   }
 
+  function formatPostCounts(posts) {
+    const photos = posts.filter(function (post) { return post.mediaType === "photo"; }).length;
+    const videos = posts.length - photos;
+    return videos + (videos === 1 ? " video" : " videos") + " and " +
+      photos + (photos === 1 ? " photo" : " photos");
+  }
+
+  function loadingIndicator(message, completed, total) {
+    const container = element("div", "tiktok-loading-state");
+    container.setAttribute("role", "status");
+    container.setAttribute("aria-live", "polite");
+    container.appendChild(element("div", "tiktok-loading-message", message));
+    const progress = element("progress", "tiktok-loading-progress");
+    progress.setAttribute("aria-label", "TikTok feed loading progress");
+    if (Number.isFinite(total) && total > 0) {
+      progress.max = total;
+      progress.value = Math.max(0, Math.min(completed || 0, total));
+    } else {
+      progress.removeAttribute("value");
+    }
+    container.appendChild(progress);
+    return container;
+  }
+
   function formatDate(timestamp) {
     if (!timestamp) return "";
     const date = new Date(timestamp * 1000);
@@ -990,16 +1064,26 @@
     card.classList.toggle("tiktok-card-ignored", ignored);
     card.classList.toggle("tiktok-card-downloaded", alreadyDownloaded);
     const mediaLabel = video.mediaType === "photo" ? "Photo" : "Video";
+    const showIgnoredBanner = Object.prototype.hasOwnProperty.call(options, "showIgnoredBanner")
+      ? options.showIgnoredBanner
+      : showIgnoredPosts(currentSettings);
     const thumbnailLink = element("a", "tiktok-thumbnail-link");
     thumbnailLink.href = video.url;
     thumbnailLink.target = "_blank";
     thumbnailLink.rel = "noopener noreferrer";
     thumbnailLink.setAttribute("aria-label", "Open TikTok " + mediaLabel.toLowerCase());
     const downloadedBanner = alreadyDownloaded
-      ? element("span", "tiktok-downloaded-banner", "Downloaded")
+      ? element("span", "tiktok-post-banner tiktok-post-banner-downloaded", "Downloaded")
       : null;
     if (downloadedBanner) {
       downloadedBanner.setAttribute("aria-label", "Already downloaded to Stash");
+    }
+    const ignoredBanner = ignored && showIgnoredBanner
+      ? element("span", "tiktok-post-banner tiktok-post-banner-ignored", "Ignored")
+      : null;
+    if (ignoredBanner) ignoredBanner.setAttribute("aria-label", "Ignored post");
+    if (downloadedBanner && ignoredBanner) {
+      thumbnailLink.classList.add("tiktok-multiple-banners");
     }
     if (video.thumbnail) {
       const image = element("img", "tiktok-thumbnail");
@@ -1016,6 +1100,7 @@
             element("span", "tiktok-media-type", mediaLabel),
           ];
           if (downloadedBanner) fallbackElements.push(downloadedBanner);
+          if (ignoredBanner) fallbackElements.push(ignoredBanner);
           thumbnailLink.replaceChildren.apply(thumbnailLink, fallbackElements);
         });
       };
@@ -1026,6 +1111,7 @@
     }
     thumbnailLink.appendChild(element("span", "tiktok-media-type", mediaLabel));
     if (downloadedBanner) thumbnailLink.appendChild(downloadedBanner);
+    if (ignoredBanner) thumbnailLink.appendChild(ignoredBanner);
 
     const body = element("div", "tiktok-card-body");
     const creator = element("a", "tiktok-creator", video.creator || ("@" + video.handle));
@@ -1070,7 +1156,7 @@
   }
 
   function renderVideos(panel) {
-    const grid = panel.querySelector(".tiktok-grid");
+    const grid = panel.querySelector(".tiktok-videos-grid");
     grid.replaceChildren();
     const showDownloadedInput = panel.querySelector(".tiktok-show-downloaded-input");
     if (showDownloadedInput) {
@@ -1083,11 +1169,28 @@
       refreshButton.disabled = !creatorsLoaded || visibilityWriteInProgress || videoLoadInProgress;
     }
     if (!creatorsLoaded) {
-      grid.appendChild(element("div", "tiktok-empty", "Loading creator list…"));
+      grid.appendChild(loadingIndicator("Loading creators from Stash…"));
       return;
     }
     if (!currentVideosLoaded && !currentVideos.length) {
-      grid.appendChild(element("div", "tiktok-empty", "Open Videos to load recent posts."));
+      if (videoLoadInProgress) {
+        const creators = creatorsEligibleForFeed(currentSettings);
+        const limit = Math.max(
+          1,
+          Math.min(
+            MAX_VIDEOS_PER_CREATOR,
+            Number(currentSettings.videosPerCreator) || DEFAULT_VIDEOS_PER_CREATOR,
+          ),
+        );
+        grid.appendChild(loadingIndicator(
+          "Preparing feeds for " + creators.length + " creators; up to " +
+          creators.length * limit + " posts. 0 videos and 0 photos received so far.",
+          0,
+          creators.length,
+        ));
+      } else {
+        grid.appendChild(element("div", "tiktok-empty", "Open Videos to load recent posts."));
+      }
       return;
     }
     const selectedCreators = creatorsEligibleForFeed(currentSettings);
@@ -1144,8 +1247,20 @@
 
   function populateCreatorPostsSettings(panel) {
     const settings = creatorPostsSettings;
+    const selectedCreator = currentCreators.find(function (creator) {
+      return creatorKey(creator.url) === selectedCreatorPostUrl;
+    });
+    const dateRange = creatorPostDateRange(selectedCreator);
     panel.querySelector(".tiktok-individual-post-limit").value = settings.postsPerCreator;
-    panel.querySelector(".tiktok-individual-recent-days").value = settings.recentDays;
+    panel.querySelector(".tiktok-individual-start-date").value =
+      dateRange.viewAll ? "" : (dateRange.startDate || "");
+    panel.querySelector(".tiktok-individual-stop-date").value =
+      dateRange.viewAll ? "" : (dateRange.stopDate || "");
+    panel.querySelector(".tiktok-individual-view-all").checked = dateRange.viewAll;
+    panel.querySelector(".tiktok-individual-start-date").disabled = dateRange.viewAll;
+    panel.querySelector(".tiktok-individual-stop-date").disabled = dateRange.viewAll;
+    panel.querySelector(".tiktok-individual-save-dates-per-performer").checked =
+      settings.saveDatesPerPerformer;
     panel.querySelector(".tiktok-individual-show-downloaded").checked =
       settings.showDownloadedPosts;
     panel.querySelector(".tiktok-individual-thumbnail-size").value = settings.thumbnailSize;
@@ -1186,6 +1301,7 @@
       return;
     }
     select.value = selectedCreatorPostUrl;
+    populateCreatorPostsSettings(panel);
     creatorHeader.hidden = false;
     const avatar = creator.id && creator.image
       ? element("img", "tiktok-individual-creator-image")
@@ -1216,7 +1332,13 @@
     );
     creatorHeader.append(avatar, profileDetails);
     if (selectedCreatorPostsLoadInProgress) {
-      grid.appendChild(element("div", "tiktok-empty", "Loading posts for @" + creator.handle + "…"));
+      const feedLoaded = selectedCreatorPostsLoaded;
+      const message = feedLoaded
+        ? "Loaded 1 creator feed: " + formatPostCounts(selectedCreatorPosts) +
+          ". Checking Stash for downloaded posts…"
+        : "Loading 1 creator feed for @" + creator.handle + "; up to " +
+          creatorPostsSettings.postsPerCreator + " posts. 0 videos and 0 photos received so far.";
+      grid.appendChild(loadingIndicator(message, feedLoaded ? 1 : 0, 1));
       return;
     }
     if (!selectedCreatorPostsLoaded) {
@@ -1228,10 +1350,9 @@
       grid.appendChild(element("div", "tiktok-empty", "Checking Stash for downloaded posts…"));
       return;
     }
-    const recentDays = creatorPostsSettings.recentDays;
-    const cutoff = recentDays > 0 ? Date.now() - recentDays * 86400000 : 0;
+    const dateRange = creatorPostDateRange(creator);
     const visible = selectedCreatorPosts.filter(function (video) {
-      return (!cutoff || !video.timestamp || video.timestamp * 1000 >= cutoff) &&
+      return postIsWithinDateRange(video, dateRange) &&
         (creatorPostsSettings.showIgnoredPosts ||
           !currentIgnoredPosts.has(postKey(video.url))) &&
         (creatorPostsSettings.showDownloadedPosts ||
@@ -1249,6 +1370,7 @@
     visible.forEach(function (video) {
       grid.appendChild(makeCard(panel, video, currentDownloaderSettings, {
         downloadedPosts: selectedCreatorPostsDownloaded,
+        showIgnoredBanner: creatorPostsSettings.showIgnoredPosts,
         onIgnore: function () {
           togglePostIgnored(panel, video, function () {
             renderCreatorPosts(panel);
@@ -1266,6 +1388,7 @@
       return Promise.resolve(true);
     }
     selectedCreatorPostUrl = creatorUrl;
+    populateCreatorPostsSettings(panel);
     selectedCreatorPostsRequestId += 1;
     const requestId = selectedCreatorPostsRequestId;
     selectedCreatorPosts = [];
@@ -1279,6 +1402,7 @@
       if (requestId !== selectedCreatorPostsRequestId) return false;
       selectedCreatorPosts = posts;
       selectedCreatorPostsLoaded = true;
+      renderCreatorPosts(panel);
       return findDownloadedPostKeys(posts).then(function (downloaded) {
         if (requestId !== selectedCreatorPostsRequestId) return false;
         selectedCreatorPostsDownloaded = downloaded;
@@ -1349,15 +1473,25 @@
     if (!creatorsLoaded || visibilityWriteInProgress) return;
     const saveButton = panel.querySelector(".tiktok-save-individual-settings");
     const postsPerCreator = Number(panel.querySelector(".tiktok-individual-post-limit").value);
-    const recentDays = Number(panel.querySelector(".tiktok-individual-recent-days").value);
+    const startDate = panel.querySelector(".tiktok-individual-start-date").value || null;
+    const stopDate = panel.querySelector(".tiktok-individual-stop-date").value || null;
+    const viewAll = panel.querySelector(".tiktok-individual-view-all").checked;
     const thumbnailSize = Number(panel.querySelector(".tiktok-individual-thumbnail-size").value);
     if (!Number.isInteger(postsPerCreator) || postsPerCreator < 1 ||
         postsPerCreator > MAX_VIDEOS_PER_CREATOR) {
       showStatus("Creator Posts limit must be between 1 and " + MAX_VIDEOS_PER_CREATOR + ".", true);
       return;
     }
-    if (!Number.isInteger(recentDays) || recentDays < 0 || recentDays > 36500) {
-      showStatus("Creator Posts recent window must be between 0 and 36500 days.", true);
+    if ((startDate && !isNullableDate(startDate)) || (stopDate && !isNullableDate(stopDate))) {
+      showStatus("Creator Posts dates must be valid calendar dates.", true);
+      return;
+    }
+    if (startDate && stopDate && startDate > stopDate) {
+      showStatus("Creator Posts start date must not be after the stop date.", true);
+      return;
+    }
+    if (!viewAll && !startDate && !stopDate) {
+      showStatus("Choose a start or stop date, or enable View All.", true);
       return;
     }
     if (!Number.isInteger(thumbnailSize) || thumbnailSize < 120 || thumbnailSize > 480) {
@@ -1366,9 +1500,32 @@
     }
 
     const previousSettings = creatorPostsSettings;
+    const saveDatesPerPerformer =
+      panel.querySelector(".tiktok-individual-save-dates-per-performer").checked;
+    const performerDateRanges = Object.assign({}, previousSettings.performerDateRanges);
+    const selectedCreatorForDates = currentCreators.find(function (creator) {
+      return creatorKey(creator.url) === selectedCreatorPostUrl;
+    });
+    if (saveDatesPerPerformer && selectedCreatorForDates) {
+      performerDateRanges[creatorKey(selectedCreatorForDates.url)] = {
+        startDate: startDate,
+        stopDate: stopDate,
+        viewAll: viewAll,
+      };
+    }
     const nextSettings = {
       postsPerCreator: postsPerCreator,
-      recentDays: recentDays,
+      startDate: saveDatesPerPerformer && selectedCreatorForDates
+        ? previousSettings.startDate
+        : startDate,
+      stopDate: saveDatesPerPerformer && selectedCreatorForDates
+        ? previousSettings.stopDate
+        : stopDate,
+      viewAll: saveDatesPerPerformer && selectedCreatorForDates
+        ? previousSettings.viewAll
+        : viewAll,
+      saveDatesPerPerformer: saveDatesPerPerformer,
+      performerDateRanges: performerDateRanges,
       showDownloadedPosts: panel.querySelector(".tiktok-individual-show-downloaded").checked,
       thumbnailSize: thumbnailSize,
       showIgnoredPosts: panel.querySelector(".tiktok-individual-show-ignored").checked,
@@ -1514,11 +1671,12 @@
   function refreshVideos(panel) {
     if (videoLoadInProgress || visibilityWriteInProgress) return Promise.resolve();
     videoLoadInProgress = true;
-    const grid = panel.querySelector(".tiktok-grid");
+    let refreshFailed = false;
+    const grid = panel.querySelector(".tiktok-videos-grid");
     const refreshButton = panel.querySelector(".tiktok-refresh-videos");
     refreshButton.disabled = true;
     showStatus("", false);
-    grid.replaceChildren(element("div", "tiktok-empty", "Loading recent posts…"));
+    grid.replaceChildren(loadingIndicator("Loading creator list from Stash…"));
 
     return loadCreatorData(panel, false).then(function () {
       const creators = creatorsEligibleForFeed(currentSettings);
@@ -1541,10 +1699,12 @@
       const feedErrors = [];
       let failures = 0;
       let completed = 0;
-      grid.replaceChildren(element(
-        "div",
-        "tiktok-empty",
-        "Loading recent posts from " + creators.length + " creators…",
+      const maximumPosts = creators.length * limit;
+      grid.replaceChildren(loadingIndicator(
+        "Loading feeds from " + creators.length + " creators; up to " + maximumPosts +
+        " posts. 0 videos and 0 photos received so far.",
+        completed,
+        creators.length,
       ));
       return runWithConcurrency(creators, 3, function (creator) {
         return fetchCreatorVideos(creator, limit).then(function (videos) {
@@ -1562,10 +1722,13 @@
           console.error("[TikTok Discover] Could not fetch " + creator.name, error);
         }).finally(function () {
           completed += 1;
-          grid.replaceChildren(element(
-            "div",
-            "tiktok-empty",
-            "Loaded " + completed + " of " + creators.length + " creators…",
+          grid.replaceChildren(loadingIndicator(
+            "Completed " + completed + " of " + creators.length +
+            " creator feeds (" + fetchedCreators.size + " loaded, " + failures +
+            " failed); " + formatPostCounts(fetchedVideos) + " received (up to " +
+            maximumPosts + " requested).",
+            completed,
+            creators.length,
           ));
         });
       }).then(function () {
@@ -1574,6 +1737,12 @@
         currentVideosLoaded = fetchedCreators.size === creators.length;
         currentDownloadedPosts = new Set();
         downloadedLookupLoaded = false;
+        grid.replaceChildren(loadingIndicator(
+          "Completed " + creators.length + " creator feeds; " +
+          formatPostCounts(currentVideos) + " received. Checking Stash for downloaded posts…",
+          creators.length,
+          creators.length,
+        ));
         let duplicateCheckError = "";
         const duplicateCheck = updateDownloadedPostLookup(currentVideos).catch(function (error) {
           currentDownloadedPosts = new Set();
@@ -1602,12 +1771,14 @@
         });
       });
     }).catch(function (error) {
+      refreshFailed = true;
       console.error("[TikTok Discover]", error);
       showStatus(error.message || "Could not load TikTok feeds", true);
       grid.replaceChildren(element("div", "tiktok-empty", "Unable to load TikTok feeds."));
     }).finally(function () {
       refreshButton.disabled = false;
       videoLoadInProgress = false;
+      if (!refreshFailed) renderVideos(panel);
     });
   }
 
@@ -1822,6 +1993,7 @@
         selectedCreatorPostsLoaded = false;
         selectedCreatorPostsLoadInProgress = false;
         selectedCreatorPostsRequestId += 1;
+        populateCreatorPostsSettings(panel);
         renderCreatorPosts(panel);
       }
     });
@@ -1855,14 +2027,39 @@
     individualLimitInput.max = String(MAX_VIDEOS_PER_CREATOR);
     individualLimitInput.step = "1";
     individualLimitLabel.appendChild(individualLimitInput);
-    const individualRecentLabel = element("label", "tiktok-settings-field");
-    individualRecentLabel.appendChild(element("span", "", "Recent Window (days; 0 = all)"));
-    const individualRecentInput = element("input", "tiktok-individual-recent-days");
-    individualRecentInput.type = "number";
-    individualRecentInput.min = "0";
-    individualRecentInput.max = "36500";
-    individualRecentInput.step = "1";
-    individualRecentLabel.appendChild(individualRecentInput);
+    const individualStartDateLabel = element("label", "tiktok-settings-field");
+    individualStartDateLabel.appendChild(element("span", "", "Start Date"));
+    const individualStartDateInput = element("input", "tiktok-individual-start-date");
+    individualStartDateInput.type = "date";
+    individualStartDateLabel.appendChild(individualStartDateInput);
+    const individualStopDateLabel = element("label", "tiktok-settings-field");
+    individualStopDateLabel.appendChild(element("span", "", "Stop Date"));
+    const individualStopDateInput = element("input", "tiktok-individual-stop-date");
+    individualStopDateInput.type = "date";
+    individualStopDateLabel.appendChild(individualStopDateInput);
+    const individualViewAllLabel = element("label", "tiktok-settings-checkbox");
+    const individualViewAllInput = element("input", "tiktok-individual-view-all");
+    individualViewAllInput.type = "checkbox";
+    individualViewAllInput.addEventListener("change", function () {
+      individualStartDateInput.disabled = individualViewAllInput.checked;
+      individualStopDateInput.disabled = individualViewAllInput.checked;
+      if (individualViewAllInput.checked) {
+        individualStartDateInput.value = "";
+        individualStopDateInput.value = "";
+      }
+    });
+    individualViewAllLabel.append(
+      individualViewAllInput,
+      element("span", "", "View All"),
+    );
+    const individualSaveDatesLabel = element("label", "tiktok-settings-checkbox");
+    const individualSaveDatesInput =
+      element("input", "tiktok-individual-save-dates-per-performer");
+    individualSaveDatesInput.type = "checkbox";
+    individualSaveDatesLabel.append(
+      individualSaveDatesInput,
+      element("span", "", "Save Date Range Per Performer"),
+    );
     const individualDownloadedLabel = element("label", "tiktok-settings-checkbox");
     const individualDownloadedInput = element("input", "tiktok-individual-show-downloaded");
     individualDownloadedInput.type = "checkbox";
@@ -1912,7 +2109,10 @@
     });
     individualSettingsGrid.append(
       individualLimitLabel,
-      individualRecentLabel,
+      individualStartDateLabel,
+      individualStopDateLabel,
+      individualViewAllLabel,
+      individualSaveDatesLabel,
       individualDownloadedLabel,
       individualIgnoredLabel,
       thumbnailSizeLabel,
@@ -1955,7 +2155,7 @@
       element("span", "", "Show Already Downloaded Posts"),
     );
     videoToolbar.append(refreshButton, showDownloadedLabel);
-    const grid = element("div", "tiktok-grid");
+    const grid = element("div", "tiktok-grid tiktok-videos-grid");
     videosPane.append(videoToolbar, grid);
 
     tabs.append(creatorsTab, videosTab);

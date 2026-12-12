@@ -65,17 +65,25 @@ hide that post; enable **Show Ignored Videos/Photos** to display ignored cards
 with a **Restore** action.
 
 Open the **Creator Posts** subtab in the Creators page, or click **Posts** on a
-creator row, to load that creator's feed by itself. Its post limit, recent
-window, downloaded/ignored visibility, and thumbnail size are saved locally in
-`visibility.json` and do not change the Discover feed settings.
+creator row, to load that creator's feed by itself. Its post limit, start/stop
+date range, downloaded/ignored visibility, and thumbnail size are saved locally
+in `visibility.json` and do not change the Discover feed settings. Enable
+**View All** to ignore the date range. **Save Date Range Per Performer** stores
+the selected creator's dates locally and restores them when that creator is
+selected again.
 The Creator Posts view shows the selected creator's Stash image and gender.
 When matched to a Stash performer, their name links back to that performer page.
+Loading progress shows creator feeds completed and the requested post maximum;
+video and photo totals update as each feed returns.
 
-Videos and Creator Posts check Stash scene URLs for each post's TikTok URL or
-ID. The Videos tab hides matching posts by default; turn on **Show Already
-Downloaded Posts** to include them. Downloaded posts shown in either view have a
+Videos and Creator Posts check Stash scene and image URLs for each post's TikTok
+URL or ID, including photo galleries. The Videos tab hides matching posts by
+default; turn on **Show Already Downloaded Posts** to include them. Downloaded
+posts shown in either view have a
 translucent green **Downloaded** banner over the right edge of their thumbnail.
-Visibility preferences are stored locally in `visibility.json`.
+When ignored posts are shown, they have a matching translucent red **Ignored**
+banner. Both badges sit diagonally at the top-right of the cover. Visibility
+preferences are stored locally in `visibility.json`.
 
 Enable **Write debug log in plugin directory** under Creator Posts display
 settings to record feed and Stash lookup errors in

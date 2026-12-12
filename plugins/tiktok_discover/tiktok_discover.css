@@ -130,6 +130,7 @@
 
 .tiktok-individual-posts-pane {
   flex: 1 1 0;
+  min-height: 0;
   overflow: hidden;
 }
 
@@ -364,10 +365,53 @@
 }
 
 .tiktok-grid.tiktok-creator-post-grid {
+  flex: 1 1 0;
   grid-template-columns: repeat(
     auto-fill,
     minmax(min(var(--tiktok-creator-post-size, 240px), 100%), 1fr)
   );
+  grid-auto-rows: max-content;
+  align-content: start;
+  align-items: start;
+  overflow-x: hidden;
+  overflow-y: scroll;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: #60636d #202227;
+}
+
+.tiktok-creator-post-grid .tiktok-card {
+  box-sizing: border-box;
+  width: 100%;
+  align-self: start;
+}
+
+.tiktok-creator-post-grid .tiktok-thumbnail-link {
+  min-height: var(--tiktok-creator-post-size, 240px);
+  aspect-ratio: 3 / 4;
+}
+
+.tiktok-creator-post-grid .tiktok-thumbnail {
+  display: block;
+  object-fit: contain;
+}
+
+.tiktok-creator-post-grid .tiktok-no-thumbnail {
+  height: 100%;
+}
+
+.tiktok-creator-post-grid::-webkit-scrollbar {
+  width: 10px;
+}
+
+.tiktok-creator-post-grid::-webkit-scrollbar-track {
+  background: #202227;
+}
+
+.tiktok-creator-post-grid::-webkit-scrollbar-thumb {
+  border: 2px solid #202227;
+  border-radius: 6px;
+  background: #60636d;
 }
 
 .tiktok-save-settings {
@@ -615,24 +659,41 @@
   text-transform: uppercase;
 }
 
-.tiktok-downloaded-banner {
+.tiktok-post-banner {
   position: absolute;
   z-index: 2;
-  top: 50%;
+  top: 0;
   right: 0;
-  transform: translateY(-50%);
-  border: 1px solid rgb(153 231 161 / 58%);
-  border-right: 0;
-  border-radius: 6px 0 0 6px;
-  padding: 8px 11px;
-  background: rgb(25 116 48 / 76%);
+  width: 120px;
+  box-sizing: border-box;
+  transform: rotate(35deg);
+  transform-origin: top right;
+  border: 1px solid;
+  padding: 5px 8px;
   box-shadow: 0 2px 8px rgb(0 0 0 / 24%);
-  color: #f0fff2;
-  font-size: 0.74rem;
+  color: #fff;
+  font-size: 0.68rem;
   font-weight: 700;
   letter-spacing: 0.04em;
+  text-align: center;
   text-transform: uppercase;
   pointer-events: none;
+}
+
+.tiktok-post-banner-downloaded {
+  border-color: rgb(153 231 161 / 58%);
+  background: rgb(25 116 48 / 76%);
+  color: #f0fff2;
+}
+
+.tiktok-post-banner-ignored {
+  border-color: rgb(255 156 156 / 58%);
+  background: rgb(151 35 35 / 76%);
+  color: #fff0f0;
+}
+
+.tiktok-multiple-banners .tiktok-post-banner-ignored {
+  top: 25px;
 }
 
 .tiktok-thumbnail {
@@ -709,6 +770,31 @@
   padding: 30px 12px;
   color: #c1c3c9;
   text-align: center;
+}
+
+.tiktok-loading-state {
+  display: flex;
+  grid-column: 1 / -1;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  max-width: 640px;
+  padding: 18px;
+  border: 1px solid #3b3d42;
+  border-radius: 8px;
+  background: #202227;
+  color: #d3d5da;
+  text-align: left;
+}
+
+.tiktok-loading-message {
+  line-height: 1.45;
+}
+
+.tiktok-loading-progress {
+  width: min(460px, 100%);
+  height: 10px;
+  accent-color: #e50b4f;
 }
 
 @media (max-width: 650px) {

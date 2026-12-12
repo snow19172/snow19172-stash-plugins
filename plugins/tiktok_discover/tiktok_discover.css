@@ -238,6 +238,11 @@
   font-size: 0.86rem;
 }
 
+.tiktok-settings-note {
+  color: #aeb1b8;
+  font-size: 0.78rem;
+}
+
 .tiktok-settings-field input,
 .tiktok-settings-field textarea,
 .tiktok-settings-field select {
@@ -662,12 +667,12 @@
 .tiktok-post-banner {
   position: absolute;
   z-index: 2;
-  top: 0;
-  right: 0;
+  top: 14px;
+  right: -27px;
   width: 120px;
   box-sizing: border-box;
   transform: rotate(35deg);
-  transform-origin: top right;
+  transform-origin: center;
   border: 1px solid;
   padding: 5px 8px;
   box-shadow: 0 2px 8px rgb(0 0 0 / 24%);

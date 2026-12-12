@@ -47,11 +47,13 @@ Use **Save Gender Filter** on the Creators tab to persist the selected performer
 genders in the Stash plugin settings. The **Performer picture size** slider
 adjusts and saves grouped creator images from 32 to 128 pixels (default 56).
 Use **Save Settings** for
-Additional TikTok Creator URLs, **Recent Window (days)**, **Show Following
-Only**, **Videos Per Creator**, **Show Hidden Creators**, and **Show Ignored
-Videos/Photos**. The
-recent window controls which fetched posts are displayed; set it to `0` to show
-all fetched posts. Videos Per Creator accepts values from 1 to 50. Follows are
+Additional TikTok Creator URLs, **Show Following Only**, **Videos Per Creator**,
+and **Show Hidden Creators**. Videos Per Creator accepts any positive number;
+50 is recommended and is the default. The Videos start/stop dates in TikTok
+Discover Settings default to today and filter the Videos tab only. **View All
+Videos** disables that date filter. These dates are temporary: they persist
+while the page remains open, then reset when you leave or refresh it. They are
+independent of Creator Posts' locally saved date range. Follows are
 saved in `following.json` and creator/post visibility choices in
 `visibility.json`, both in the TikTok Discover plugin directory. Follows remain
 independent of Stash favorites. Enable **Show Following Only** to fetch and
@@ -61,16 +63,18 @@ and manage the follow list.
 Use **Hide** beside a creator to remove them from the creator selection area
 and their posts from the feed. Enable **Show Hidden Creators** to list hidden
 creators with a **Restore** action. Use **Ignore** on a video or photo card to
-hide that post; enable **Show Ignored Videos/Photos** to display ignored cards
-with a **Restore** action.
+hide that post. In the **Videos** toolbar, toggle **Show Ignored Videos/Photos**
+next to **Show Already Downloaded Posts** to display ignored cards with a
+**Restore** action.
 
 Open the **Creator Posts** subtab in the Creators page, or click **Posts** on a
 creator row, to load that creator's feed by itself. Its post limit, start/stop
 date range, downloaded/ignored visibility, and thumbnail size are saved locally
-in `visibility.json` and do not change the Discover feed settings. Enable
-**View All** to ignore the date range. **Save Date Range Per Performer** stores
-the selected creator's dates locally and restores them when that creator is
-selected again.
+in `visibility.json` and do not change the Discover feed settings. **Posts Per
+Creator** accepts any positive number (50 is recommended and is the default).
+Enable **View All** to ignore the date range. **Save Date Range Per Performer**
+stores the selected creator's dates locally and restores them when that creator
+is selected again.
 The Creator Posts view shows the selected creator's Stash image and gender.
 When matched to a Stash performer, their name links back to that performer page.
 Loading progress shows creator feeds completed and the requested post maximum;

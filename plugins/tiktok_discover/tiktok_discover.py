@@ -16,15 +16,14 @@ from datetime import datetime, timezone
 
 PLUGIN_ID = "tiktok_discover"
 DOWNLOADER_ID = "stash-downloader"
-DEFAULT_LIMIT = 10
-MAX_LIMIT = 50
+DEFAULT_LIMIT = 50
 COMMAND_TIMEOUT_SECONDS = 45
 FOLLOWING_FILENAME = "following.json"
 VISIBILITY_FILENAME = "visibility.json"
 DEBUG_LOG_FILENAME = "tiktok_discover.debug.log"
 MAX_DEBUG_LOG_BYTES = 1_048_576
 DEFAULT_CREATOR_POSTS_SETTINGS = {
-    "postsPerCreator": 10,
+    "postsPerCreator": 50,
     "startDate": None,
     "stopDate": None,
     "viewAll": True,
@@ -103,13 +102,12 @@ def normalize_creator_posts_settings(value):
     settings = dict(DEFAULT_CREATOR_POSTS_SETTINGS)
     settings.update(value)
     settings.pop("recentDays", None)
-    for key, minimum, maximum in (
-        ("postsPerCreator", 1, MAX_LIMIT),
-        ("thumbnailSize", 120, 480),
-    ):
+    for key, minimum, maximum in (("thumbnailSize", 120, 480),):
         setting_value = settings[key]
         if type(setting_value) is not int or not minimum <= setting_value <= maximum:
             raise ValueError(f"Creator posts setting {key} must be an integer from {minimum} to {maximum}")
+    if type(settings["postsPerCreator"]) is not int or settings["postsPerCreator"] < 1:
+        raise ValueError("Creator posts setting postsPerCreator must be a positive integer")
     for key in ("viewAll", "saveDatesPerPerformer", "showDownloadedPosts", "showIgnoredPosts"):
         if not isinstance(settings[key], bool):
             raise ValueError(f"Creator posts setting {key} must be a boolean")
@@ -556,7 +554,7 @@ def fetch_creator(fragment, args, debug_logging=False):
             if isinstance(requested_limit, (int, str))
             else DEFAULT_LIMIT
         )
-        limit = max(1, min(MAX_LIMIT, limit_value))
+        limit = max(1, limit_value)
     except (TypeError, ValueError):
         limit = DEFAULT_LIMIT
 

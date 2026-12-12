@@ -18,11 +18,7 @@ settings:
     type: NUMBER
   videosPerCreator:
     displayName: Videos Per Creator
-    description: Maximum recent posts fetched for each creator.
-    type: NUMBER
-  recentDays:
-    displayName: Recent Window (days)
-    description: Show posts from the last N days. Set to 0 to show all fetched posts.
+    description: Number of posts fetched per creator. Any positive number is accepted; 50 is recommended.
     type: NUMBER
   showFollowingOnly:
     displayName: Show Following Only

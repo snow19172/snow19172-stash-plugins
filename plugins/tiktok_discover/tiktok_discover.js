@@ -5,15 +5,13 @@
   const DOWNLOADER_ID = "stash-downloader";
   const PANEL_ID = "tiktok-discover-panel";
   const ROUTE_PATH = "/plugins/tiktok_discover";
-  const DEFAULT_VIDEOS_PER_CREATOR = 10;
-  const DEFAULT_RECENT_DAYS = 30;
-  const MAX_VIDEOS_PER_CREATOR = 50;
+  const DEFAULT_VIDEOS_PER_CREATOR = 50;
   const CREATOR_IMAGE_SIZE_MIN = 32;
   const CREATOR_IMAGE_SIZE_MAX = 128;
   const CREATOR_IMAGE_SIZE_STEP = 8;
   const DEFAULT_CREATOR_IMAGE_SIZE = 56;
   const DEFAULT_CREATOR_POSTS_SETTINGS = {
-    postsPerCreator: 10,
+    postsPerCreator: 50,
     startDate: null,
     stopDate: null,
     viewAll: true,
@@ -62,6 +60,7 @@
   let videoLoadInProgress = false;
   let followingWriteInProgress = false;
   let visibilityWriteInProgress = false;
+  let pluginSettingsWriteInProgress = false;
 
   function gql(query, variables) {
     return fetch("/graphql", {
@@ -451,7 +450,6 @@
           !result.creatorPostsSettings ||
           !Number.isInteger(result.creatorPostsSettings.postsPerCreator) ||
           result.creatorPostsSettings.postsPerCreator < 1 ||
-          result.creatorPostsSettings.postsPerCreator > MAX_VIDEOS_PER_CREATOR ||
           !isNullableDate(result.creatorPostsSettings.startDate) ||
           !isNullableDate(result.creatorPostsSettings.stopDate) ||
           typeof result.creatorPostsSettings.viewAll !== "boolean" ||
@@ -515,7 +513,7 @@
     const hasStart = !!dateRange.startDate;
     const hasStop = !!dateRange.stopDate;
     if (!hasStart && !hasStop) return true;
-    if (!video.timestamp) return false;
+    if (!video.timestamp) return true;
     const timestamp = video.timestamp * 1000;
     if (hasStart) {
       const start = new Date(dateRange.startDate + "T00:00:00").getTime();
@@ -527,6 +525,20 @@
       if (timestamp >= stopExclusive.getTime()) return false;
     }
     return true;
+  }
+
+  function localDateString(date) {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, "0");
+    const day = String(date.getDate()).padStart(2, "0");
+    return year + "-" + month + "-" + day;
+  }
+
+  function videosPerCreatorLimit(settings) {
+    const limit = Number(settings.videosPerCreator);
+    return Number.isSafeInteger(limit) && limit > 0
+      ? limit
+      : DEFAULT_VIDEOS_PER_CREATOR;
   }
 
   function isFollowingOnly(settings) {
@@ -805,6 +817,25 @@
       });
   }
 
+  function toggleShowIgnoredPosts(panel, checkbox) {
+    if (!creatorsLoaded || videoLoadInProgress || pluginSettingsWriteInProgress) return;
+    pluginSettingsWriteInProgress = true;
+    checkbox.disabled = true;
+    const showIgnored = checkbox.checked;
+    const previousValue = showIgnoredPosts(currentSettings);
+    updatePluginSettings({ showIgnoredPosts: showIgnored }).then(function () {
+      currentSettings = Object.assign({}, currentSettings, { showIgnoredPosts: showIgnored });
+      renderVideos(panel);
+      showStatus("Ignored post visibility preference saved.", false);
+    }).catch(function (error) {
+      checkbox.checked = previousValue;
+      showStatus(error.message || "Could not save ignored-post visibility", true);
+    }).finally(function () {
+      pluginSettingsWriteInProgress = false;
+      renderVideos(panel);
+    });
+  }
+
   function updatePluginSettings(updatedSettings) {
     return gql("query{configuration{plugins}}").then(function (data) {
       const plugins = (data.configuration || {}).plugins || {};
@@ -836,12 +867,8 @@
 
   function populateSettings(page, settings) {
     page.querySelector(".tiktok-creator-urls-input").value = settings.creatorUrls || "";
-    page.querySelector(".tiktok-recent-days-input").value =
-      settings.recentDays === undefined || settings.recentDays === null || settings.recentDays === ""
-        ? DEFAULT_RECENT_DAYS
-        : settings.recentDays;
     page.querySelector(".tiktok-videos-per-creator-input").value =
-      Number(settings.videosPerCreator) || DEFAULT_VIDEOS_PER_CREATOR;
+      videosPerCreatorLimit(settings);
     page.querySelector(".tiktok-following-only-input").checked = isFollowingOnly(settings);
     page.querySelector(".tiktok-show-hidden-creators-input").checked = showHiddenCreators(settings);
     page.querySelector(".tiktok-show-ignored-posts-input").checked = showIgnoredPosts(settings);
@@ -858,24 +885,18 @@
   }
 
   function savePageSettings(page) {
+    if (pluginSettingsWriteInProgress) return;
     const saveButton = page.querySelector(".tiktok-save-settings");
     const creatorUrls = page.querySelector(".tiktok-creator-urls-input").value;
-    const recentDaysValue = page.querySelector(".tiktok-recent-days-input").value.trim();
     const videosPerCreatorValue = page.querySelector(".tiktok-videos-per-creator-input").value.trim();
-    const recentDays = Number(recentDaysValue);
     const videosPerCreator = Number(videosPerCreatorValue);
     const showFollowingOnly = page.querySelector(".tiktok-following-only-input").checked;
     const showHiddenCreatorsValue = page.querySelector(".tiktok-show-hidden-creators-input").checked;
-    const showIgnoredPostsValue = page.querySelector(".tiktok-show-ignored-posts-input").checked;
 
     try {
       validateCreatorUrls(creatorUrls);
-      if (!recentDaysValue || !Number.isInteger(recentDays) || recentDays < 0) {
-        throw new Error("Recent Window must be a whole number greater than or equal to 0");
-      }
-      if (!videosPerCreatorValue || !Number.isInteger(videosPerCreator) || videosPerCreator < 1 ||
-          videosPerCreator > MAX_VIDEOS_PER_CREATOR) {
-        throw new Error("Videos Per Creator must be between 1 and " + MAX_VIDEOS_PER_CREATOR);
+      if (!videosPerCreatorValue || !Number.isSafeInteger(videosPerCreator) || videosPerCreator < 1) {
+        throw new Error("Videos Per Creator must be a positive whole number");
       }
     } catch (error) {
       showStatus(error.message, true);
@@ -884,13 +905,13 @@
 
     saveButton.disabled = true;
     saveButton.textContent = "Saving…";
+    pluginSettingsWriteInProgress = true;
+    page.querySelector(".tiktok-show-ignored-posts-input").disabled = true;
     const settings = {
       creatorUrls: creatorUrls,
-      recentDays: recentDays,
       videosPerCreator: videosPerCreator,
       showFollowingOnly: showFollowingOnly,
       showHiddenCreators: showHiddenCreatorsValue,
-      showIgnoredPosts: showIgnoredPostsValue,
     };
     const creatorUrlsChanged = (currentSettings.creatorUrls || "") !== creatorUrls;
     const videosPerCreatorChanged =
@@ -920,7 +941,9 @@
       showStatus(error.message || "Could not save TikTok Discover settings", true);
       saveButton.textContent = "Save Settings";
     }).finally(function () {
+      pluginSettingsWriteInProgress = false;
       saveButton.disabled = false;
+      renderVideos(page);
     });
   }
 
@@ -1158,6 +1181,12 @@
   function renderVideos(panel) {
     const grid = panel.querySelector(".tiktok-videos-grid");
     grid.replaceChildren();
+    const showIgnoredInput = panel.querySelector(".tiktok-show-ignored-posts-input");
+    if (showIgnoredInput) {
+      showIgnoredInput.checked = showIgnoredPosts(currentSettings);
+      showIgnoredInput.disabled =
+        !creatorsLoaded || pluginSettingsWriteInProgress || videoLoadInProgress;
+    }
     const showDownloadedInput = panel.querySelector(".tiktok-show-downloaded-input");
     if (showDownloadedInput) {
       showDownloadedInput.checked = currentShowDownloadedPosts;
@@ -1175,13 +1204,7 @@
     if (!currentVideosLoaded && !currentVideos.length) {
       if (videoLoadInProgress) {
         const creators = creatorsEligibleForFeed(currentSettings);
-        const limit = Math.max(
-          1,
-          Math.min(
-            MAX_VIDEOS_PER_CREATOR,
-            Number(currentSettings.videosPerCreator) || DEFAULT_VIDEOS_PER_CREATOR,
-          ),
-        );
+        const limit = videosPerCreatorLimit(currentSettings);
         grid.appendChild(loadingIndicator(
           "Preparing feeds for " + creators.length + " creators; up to " +
           creators.length * limit + " posts. 0 videos and 0 photos received so far.",
@@ -1218,13 +1241,22 @@
     const videos = currentVideos.filter(function (video) {
       return selectedCreatorKeys.has(creatorKey(video.profileUrl));
     });
-    const configuredDays = currentSettings.recentDays;
-    const recentDays = configuredDays === undefined || configuredDays === null || configuredDays === ""
-      ? DEFAULT_RECENT_DAYS
-      : Math.max(0, Number(configuredDays) || 0);
-    const cutoff = recentDays > 0 ? Date.now() - recentDays * 86400000 : 0;
+    const dateRange = {
+      startDate: panel.querySelector(".tiktok-discover-start-date").value || null,
+      stopDate: panel.querySelector(".tiktok-discover-stop-date").value || null,
+      viewAll: panel.querySelector(".tiktok-discover-view-all").checked,
+    };
+    if (dateRange.startDate && dateRange.stopDate &&
+        dateRange.startDate > dateRange.stopDate) {
+      grid.replaceChildren(element(
+        "div",
+        "tiktok-empty",
+        "Videos Start Date must not be after Videos Stop Date.",
+      ));
+      return;
+    }
     const recent = videos.filter(function (video) {
-      return !cutoff || !video.timestamp || video.timestamp * 1000 >= cutoff;
+      return postIsWithinDateRange(video, dateRange);
     });
     const visible = recent.filter(function (video) {
       return (showIgnoredPosts(currentSettings) ||
@@ -1402,6 +1434,19 @@
       if (requestId !== selectedCreatorPostsRequestId) return false;
       selectedCreatorPosts = posts;
       selectedCreatorPostsLoaded = true;
+      const dateRange = creatorPostDateRange(creator);
+      const dateMatchedCount = posts.filter(function (video) {
+        return postIsWithinDateRange(video, dateRange);
+      }).length;
+      const missingTimestampCount = posts.filter(function (video) {
+        return !video.timestamp;
+      }).length;
+      recordDebugFailure(
+        "Creator Posts date filter for @" + creator.handle + ": fetched " +
+        posts.length + ", matched " + dateMatchedCount + ", missing timestamps " +
+        missingTimestampCount + ", start=" + (dateRange.startDate || "none") +
+        ", stop=" + (dateRange.stopDate || "none") + ", viewAll=" + dateRange.viewAll,
+      );
       renderCreatorPosts(panel);
       return findDownloadedPostKeys(posts).then(function (downloaded) {
         if (requestId !== selectedCreatorPostsRequestId) return false;
@@ -1477,9 +1522,8 @@
     const stopDate = panel.querySelector(".tiktok-individual-stop-date").value || null;
     const viewAll = panel.querySelector(".tiktok-individual-view-all").checked;
     const thumbnailSize = Number(panel.querySelector(".tiktok-individual-thumbnail-size").value);
-    if (!Number.isInteger(postsPerCreator) || postsPerCreator < 1 ||
-        postsPerCreator > MAX_VIDEOS_PER_CREATOR) {
-      showStatus("Creator Posts limit must be between 1 and " + MAX_VIDEOS_PER_CREATOR + ".", true);
+    if (!Number.isSafeInteger(postsPerCreator) || postsPerCreator < 1) {
+      showStatus("Posts Per Creator must be a positive whole number.", true);
       return;
     }
     if ((startDate && !isNullableDate(startDate)) || (stopDate && !isNullableDate(stopDate))) {
@@ -1690,10 +1734,7 @@
         return;
       }
 
-      const limit = Math.max(
-        1,
-        Math.min(MAX_VIDEOS_PER_CREATOR, Number(currentSettings.videosPerCreator) || DEFAULT_VIDEOS_PER_CREATOR),
-      );
+      const limit = videosPerCreatorLimit(currentSettings);
       const fetchedVideos = [];
       const fetchedCreators = new Set();
       const feedErrors = [];
@@ -1892,21 +1933,61 @@
     creatorUrlsInput.placeholder = "https://www.tiktok.com/@creator\nCreator Name | https://www.tiktok.com/@another";
     creatorUrlsLabel.appendChild(creatorUrlsInput);
 
-    const recentDaysLabel = element("label", "tiktok-settings-field");
-    recentDaysLabel.appendChild(element("span", "", "Recent Window (days)"));
-    const recentDaysInput = element("input", "tiktok-recent-days-input");
-    recentDaysInput.type = "number";
-    recentDaysInput.min = "0";
-    recentDaysInput.step = "1";
-    recentDaysLabel.appendChild(recentDaysInput);
+    const today = localDateString(new Date());
+    const discoverStartDateLabel = element("label", "tiktok-settings-field");
+    discoverStartDateLabel.appendChild(element("span", "", "Videos Start Date"));
+    const discoverStartDateInput = element("input", "tiktok-discover-start-date");
+    discoverStartDateInput.type = "date";
+    discoverStartDateInput.value = today;
+    discoverStartDateInput.addEventListener("change", function () {
+      renderVideos(panel);
+    });
+    discoverStartDateLabel.appendChild(discoverStartDateInput);
+
+    const discoverStopDateLabel = element("label", "tiktok-settings-field");
+    discoverStopDateLabel.appendChild(element("span", "", "Videos Stop Date"));
+    const discoverStopDateInput = element("input", "tiktok-discover-stop-date");
+    discoverStopDateInput.type = "date";
+    discoverStopDateInput.value = today;
+    discoverStopDateInput.addEventListener("change", function () {
+      renderVideos(panel);
+    });
+    discoverStopDateLabel.appendChild(discoverStopDateInput);
+
+    const discoverViewAllLabel = element("label", "tiktok-settings-checkbox");
+    const discoverViewAllInput = element("input", "tiktok-discover-view-all");
+    discoverViewAllInput.type = "checkbox";
+    discoverViewAllInput.addEventListener("change", function () {
+      discoverStartDateInput.disabled = discoverViewAllInput.checked;
+      discoverStopDateInput.disabled = discoverViewAllInput.checked;
+      if (discoverViewAllInput.checked) {
+        discoverStartDateInput.value = "";
+        discoverStopDateInput.value = "";
+      } else {
+        discoverStartDateInput.value = today;
+        discoverStopDateInput.value = today;
+      }
+      renderVideos(panel);
+    });
+    discoverViewAllLabel.append(
+      discoverViewAllInput,
+      element("span", "", "View All Videos"),
+    );
+    const discoverDateNote = element(
+      "small",
+      "tiktok-settings-note",
+      "Temporary filter for Videos only; resets when leaving or refreshing this page.",
+    );
 
     const videosPerCreatorLabel = element("label", "tiktok-settings-field");
-    videosPerCreatorLabel.appendChild(element("span", "", "Videos Per Creator (1–50)"));
+    videosPerCreatorLabel.appendChild(element("span", "", "Videos Per Creator"));
     const videosPerCreatorInput = element("input", "tiktok-videos-per-creator-input");
     videosPerCreatorInput.type = "number";
     videosPerCreatorInput.min = "1";
-    videosPerCreatorInput.max = String(MAX_VIDEOS_PER_CREATOR);
     videosPerCreatorInput.step = "1";
+    videosPerCreatorLabel.appendChild(
+      element("small", "tiktok-settings-note", "Recommended: 50; no fixed maximum."),
+    );
     videosPerCreatorLabel.appendChild(videosPerCreatorInput);
 
     const followingLabel = element("label", "tiktok-settings-checkbox");
@@ -1922,24 +2003,18 @@
       element("span", "", "Show Hidden Creators"),
     );
 
-    const showIgnoredPostsLabel = element("label", "tiktok-settings-checkbox");
-    const showIgnoredPostsInput = element("input", "tiktok-show-ignored-posts-input");
-    showIgnoredPostsInput.type = "checkbox";
-    showIgnoredPostsLabel.append(
-      showIgnoredPostsInput,
-      element("span", "", "Show Ignored Videos/Photos"),
-    );
-
     const saveButton = element("button", "tiktok-save-settings", "Save Settings");
     saveButton.type = "button";
     saveButton.addEventListener("click", function () { savePageSettings(panel); });
     settingsGrid.append(
       creatorUrlsLabel,
-      recentDaysLabel,
+      discoverStartDateLabel,
+      discoverStopDateLabel,
+      discoverViewAllLabel,
+      discoverDateNote,
       videosPerCreatorLabel,
       followingLabel,
       showHiddenCreatorsLabel,
-      showIgnoredPostsLabel,
       saveButton,
     );
     settingsSection.appendChild(settingsGrid);
@@ -2020,12 +2095,14 @@
     individualSettings.appendChild(element("summary", "", "Creator Posts Display Settings"));
     const individualSettingsGrid = element("div", "tiktok-settings-grid");
     const individualLimitLabel = element("label", "tiktok-settings-field");
-    individualLimitLabel.appendChild(element("span", "", "Posts Per Creator (1–50)"));
+    individualLimitLabel.appendChild(element("span", "", "Posts Per Creator"));
     const individualLimitInput = element("input", "tiktok-individual-post-limit");
     individualLimitInput.type = "number";
     individualLimitInput.min = "1";
-    individualLimitInput.max = String(MAX_VIDEOS_PER_CREATOR);
     individualLimitInput.step = "1";
+    individualLimitLabel.appendChild(
+      element("small", "tiktok-settings-note", "Recommended: 50; no fixed maximum."),
+    );
     individualLimitLabel.appendChild(individualLimitInput);
     const individualStartDateLabel = element("label", "tiktok-settings-field");
     individualStartDateLabel.appendChild(element("span", "", "Start Date"));
@@ -2154,7 +2231,17 @@
       showDownloadedInput,
       element("span", "", "Show Already Downloaded Posts"),
     );
-    videoToolbar.append(refreshButton, showDownloadedLabel);
+    const showIgnoredPostsLabel = element("label", "tiktok-settings-checkbox");
+    const showIgnoredPostsInput = element("input", "tiktok-show-ignored-posts-input");
+    showIgnoredPostsInput.type = "checkbox";
+    showIgnoredPostsInput.addEventListener("change", function () {
+      toggleShowIgnoredPosts(panel, showIgnoredPostsInput);
+    });
+    showIgnoredPostsLabel.append(
+      showIgnoredPostsInput,
+      element("span", "", "Show Ignored Videos/Photos"),
+    );
+    videoToolbar.append(refreshButton, showDownloadedLabel, showIgnoredPostsLabel);
     const grid = element("div", "tiktok-grid tiktok-videos-grid");
     videosPane.append(videoToolbar, grid);
 

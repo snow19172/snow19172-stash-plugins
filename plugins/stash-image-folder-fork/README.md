@@ -6,17 +6,16 @@ Stash UI plugin that adds a button for opening the parent folder of the current 
 
 The easiest way is to add the plugin source to Stash:
 
-    In Stash, go to Settings → Plugins.
+1. In Stash, go to Settings → Plugins.
+2. Under Available Plugins, click Add Source.
+3. Enter a name (for example Collapsible Plugin and Scraper Settings) and the source URL:
 
-    Under Available Plugins, click Add Source.
-
-    Enter a name (for example Collapsible Plugin and Scraper Settings) and the source URL:
-
+   ```
     https://snow19172.github.io/snow19172-stash-plugins/main/index.yml
+   ```
 
-    Confirm, then tick Collapsible Plugin Settings in the list of available plugins and click Install.
-
-    Hard-reload the page (Ctrl+F5) to ensure the JavaScript is loaded.
+4. Confirm, then tick Collapsible Plugin Settings in the list of available plugins and click Install.
+5. Hard-reload the page (Ctrl+F5) to ensure the JavaScript is loaded.
 
 The plugin requires the **CommunityScripts UI Library**.
 
